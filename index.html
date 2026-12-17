@@ -1,0 +1,2544 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>EGGNITE - エッグナイト ゼロビルド</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0b1020; font-family: 'Segoe UI', 'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif;
+    touch-action: none; color: #fff;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* 縦向き警告バナー */
+  #portrait-banner {
+    display: none; position: fixed; top: 8px; left: 50%; transform: translateX(-50%);
+    z-index: 200; background: rgba(15, 23, 42, 0.94); border: 2px solid #facc15;
+    border-radius: 14px; padding: 8px 14px; align-items: center; gap: 10px;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.5); max-width: 94vw; font-size: 13px;
+  }
+  #portrait-banner button {
+    background: #facc15; color: #111; border: none; border-radius: 8px;
+    padding: 5px 10px; font-weight: 800; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+
+  /* オーバーレイ系（重要：pointer-events: none & 低z-indexで射撃を絶対に邪魔しない） */
+  #vignette, #damage-flash, #low-hp-pulse, #storm-overlay, #scope-overlay, #crosshair {
+    position: fixed; inset: 0; pointer-events: none !important; z-index: 15;
+  }
+  #damage-flash {
+    background: radial-gradient(circle, transparent 45%, rgba(239, 68, 68, 0.72) 100%);
+    opacity: 0; transition: opacity 0.12s;
+  }
+  #low-hp-pulse {
+    background: radial-gradient(circle, transparent 50%, rgba(220, 38, 38, 0.55) 100%);
+    opacity: 0; animation: hpPulse 0.9s infinite ease-in-out; display: none;
+  }
+  @keyframes hpPulse { 0%,100% { opacity: 0.25; } 50% { opacity: 0.85; } }
+  #storm-overlay {
+    background: radial-gradient(circle, transparent 40%, rgba(147, 51, 234, 0.55) 100%);
+    opacity: 0; transition: opacity 0.3s;
+  }
+
+  /* スナイパースコープ（pointer-events: none !important & z-index: 15） */
+  #scope-overlay {
+    display: none;
+    background: radial-gradient(circle at center, transparent 34%, rgba(0,0,0,0.96) 35%);
+  }
+  #scope-overlay .scope-h {
+    position: absolute; top: 50%; left: 10%; right: 10%; height: 2px;
+    background: rgba(0,0,0,0.85); transform: translateY(-50%);
+  }
+  #scope-overlay .scope-v {
+    position: absolute; left: 50%; top: 5%; bottom: 5%; width: 2px;
+    background: rgba(0,0,0,0.85); transform: translateX(-50%);
+  }
+  #scope-overlay .scope-dot {
+    position: absolute; left: 50%; top: 50%; width: 8px; height: 8px;
+    background: #ef4444; border-radius: 50%; transform: translate(-50%,-50%);
+    box-shadow: 0 0 8px #ef4444;
+  }
+  #scope-overlay .scope-ring {
+    position: absolute; left: 50%; top: 50%; width: min(68vh, 68vw); height: min(68vh, 68vw);
+    border: 3px solid rgba(56, 189, 248, 0.7); border-radius: 50%;
+    transform: translate(-50%,-50%);
+  }
+
+  /* クロスヘア */
+  #crosshair { display: none; align-items: center; justify-content: center; }
+  .ch-wrap { position: relative; width: 28px; height: 28px; }
+  .ch-line { position: absolute; background: rgba(255,255,255,0.95); box-shadow: 0 0 3px #000; }
+  .ch-top { width: 2px; height: 8px; left: 13px; top: 0; }
+  .ch-bot { width: 2px; height: 8px; left: 13px; bottom: 0; }
+  .ch-left { height: 2px; width: 8px; top: 13px; left: 0; }
+  .ch-right { height: 2px; width: 8px; top: 13px; right: 0; }
+  .ch-dot { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fde047; left: 12.5px; top: 12.5px; }
+  #hitmarker {
+    position: fixed; left: 50%; top: 50%; width: 26px; height: 26px;
+    transform: translate(-50%,-50%); pointer-events: none !important; z-index: 16; opacity: 0;
+  }
+  #hitmarker::before, #hitmarker::after {
+    content: ''; position: absolute; left: 50%; top: 50%; width: 26px; height: 3px;
+    background: #facc15; box-shadow: 0 0 6px #000;
+  }
+  #hitmarker::before { transform: translate(-50%,-50%) rotate(45deg); }
+  #hitmarker::after { transform: translate(-50%,-50%) rotate(-45deg); }
+  #hitmarker.headshot::before, #hitmarker.headshot::after { background: #ef4444; height: 4px; }
+
+  /* HUD全体 */
+  #hud { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+
+  /* 左上：特大HP＆シールド表示 */
+  #vitals-panel {
+    position: absolute; top: max(10px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left));
+    width: clamp(200px, 32vw, 310px);
+    background: rgba(15, 23, 42, 0.72); border: 2px solid rgba(255,255,255,0.25);
+    border-radius: 14px; padding: 8px 10px; backdrop-filter: blur(4px);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+  }
+  .bar-row { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-icon { font-size: 16px; width: 22px; text-align: center; filter: drop-shadow(0 1px 2px #000); }
+  .bar-track {
+    position: relative; flex: 1; height: 20px; background: rgba(0,0,0,0.7);
+    border-radius: 8px; overflow: hidden; border: 2px solid #0f172a;
+  }
+  .bar-track.hp-track { height: 26px; }
+  .bar-trail {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 100%;
+    background: rgba(255,255,255,0.85); transition: width 0.45s ease-out;
+  }
+  .bar-fill {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 100%;
+    transition: width 0.12s ease-out, background 0.25s;
+  }
+  #shield-fill { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+  #hp-fill { background: linear-gradient(90deg, #16a34a, #4ade80); }
+  #hp-fill.warn { background: linear-gradient(90deg, #ca8a04, #facc15); }
+  #hp-fill.danger { background: linear-gradient(90deg, #b91c1c, #ef4444); animation: barBlink 0.45s infinite; }
+  @keyframes barBlink { 0%,100%{ filter: brightness(1); } 50%{ filter: brightness(1.45); } }
+  .bar-text {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-weight: 900; font-size: 14px; color: #fff;
+    text-shadow: -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 2px 4px #000;
+    letter-spacing: 0.5px;
+  }
+  .hp-track .bar-text { font-size: 17px; }
+
+  /* 上部中央：生存数・キル数・ストーム情報・エリア名 */
+  #top-center {
+    position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+  }
+  #match-pills {
+    display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center;
+  }
+  .pill {
+    background: rgba(15, 23, 42, 0.78); border: 1.5px solid rgba(255,255,255,0.22);
+    border-radius: 999px; padding: 4px 10px; font-weight: 800; font-size: 12px;
+    text-shadow: 0 1px 3px #000; display: flex; align-items: center; gap: 4px;
+  }
+  .pill.storm { border-color: #c084fc; color: #e9d5ff; }
+  #poi-label {
+    font-size: 11px; font-weight: 800; color: #fde047;
+    background: rgba(0,0,0,0.55); padding: 2px 10px; border-radius: 999px;
+    text-shadow: 0 1px 2px #000;
+  }
+
+  /* 右上：ミニマップ＆ユーティリティボタン */
+  #top-right {
+    position: absolute; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+    display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  }
+  #minimap-wrap {
+    width: clamp(92px, 16vh, 132px); height: clamp(92px, 16vh, 132px);
+    border-radius: 14px; overflow: hidden; border: 2px solid rgba(255,255,255,0.45);
+    background: #0c4a6e; box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+  }
+  #minimap { width: 100%; height: 100%; display: block; }
+  #hud-util-btns { display: flex; gap: 5px; pointer-events: auto; }
+  .util-btn {
+    background: rgba(15, 23, 42, 0.82); color: #fff; border: 1.5px solid rgba(255,255,255,0.35);
+    border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .util-btn:active { transform: scale(0.95); }
+
+  /* キルログ＆お知らせ */
+  #killfeed {
+    position: absolute; top: 96px; left: max(12px, env(safe-area-inset-left));
+    display: flex; flex-direction: column; gap: 4px; max-width: 240px;
+  }
+  .kf-item {
+    background: rgba(0,0,0,0.62); padding: 3px 8px; border-radius: 6px;
+    font-size: 11px; font-weight: 700; border-left: 3px solid #facc15;
+    animation: fadeIn 0.2s ease-out;
+  }
+  @keyframes fadeIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+
+  #center-toast {
+    position: absolute; top: 24%; left: 50%; transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.88); border: 2px solid #facc15; color: #fff;
+    padding: 6px 16px; border-radius: 999px; font-weight: 800; font-size: 14px;
+    opacity: 0; transition: opacity 0.25s; text-align: center; white-space: nowrap;
+  }
+
+  /* ダメージ数値ポップ */
+  #dmg-layer { position: fixed; inset: 0; pointer-events: none; z-index: 35; overflow: hidden; }
+  .dmg-pop {
+    position: absolute; font-weight: 900; font-size: 20px; color: #fff;
+    text-shadow: -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000;
+    transform: translate(-50%, -50%); animation: popUp 0.75s ease-out forwards;
+  }
+  .dmg-pop.crit { color: #facc15; font-size: 25px; }
+  .dmg-pop.shield { color: #38bdf8; }
+  @keyframes popUp {
+    0% { opacity: 1; transform: translate(-50%, -50%) scale(0.8); }
+    20% { opacity: 1; transform: translate(-50%, -75%) scale(1.15); }
+    100% { opacity: 0; transform: translate(-50%, -140%) scale(0.95); }
+  }
+
+  /* 敵頭上HPバー */
+  #enemy-bars { position: fixed; inset: 0; pointer-events: none; z-index: 30; }
+  .e-bar {
+    position: absolute; transform: translate(-50%, -100%); width: 58px;
+    text-align: center;
+  }
+  .e-name { font-size: 10px; font-weight: 800; text-shadow: 0 1px 2px #000; margin-bottom: 1px; white-space: nowrap; }
+  .e-track { width: 100%; height: 6px; background: rgba(0,0,0,0.75); border-radius: 4px; overflow: hidden; border: 1px solid #000; }
+  .e-fill { height: 100%; background: #ef4444; transition: width 0.1s; }
+
+  /* 下部中央：ホットバー（武器3 + 回復1 + 入替ボタン） */
+  #hotbar-wrap {
+    position: fixed; bottom: max(8px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+    z-index: 65; display: none; align-items: flex-end; gap: 6px; pointer-events: auto;
+  }
+  #hotbar { display: flex; gap: 6px; align-items: flex-end; }
+  .slot {
+    position: relative; width: clamp(60px, 11vw, 76px); height: clamp(56px, 12vh, 68px);
+    border-radius: 12px; background: rgba(15, 23, 42, 0.84);
+    border: 2.5px solid rgba(255,255,255,0.28); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; cursor: pointer; touch-action: none;
+    transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
+    overflow: hidden;
+  }
+  .slot.active {
+    border-color: #facc15; transform: translateY(-4px) scale(1.04);
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.65);
+  }
+  .slot.swap-selected {
+    border-color: #38bdf8 !important; box-shadow: 0 0 16px #38bdf8 !important;
+    animation: swapPulse 0.6s infinite alternate;
+  }
+  .slot.drag-over {
+    border-color: #4ade80 !important; transform: scale(1.08);
+  }
+  @keyframes swapPulse { from { transform: translateY(-2px); } to { transform: translateY(-7px); } }
+  .slot-num {
+    position: absolute; top: 2px; left: 5px; font-size: 10px; font-weight: 800; opacity: 0.7;
+  }
+  .slot-icon { font-size: 22px; line-height: 1; }
+  .slot-name { font-size: 9px; font-weight: 800; margin-top: 2px; max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slot-ammo { font-size: 10px; font-weight: 900; color: #fde047; }
+  .slot-rarity { position: absolute; bottom: 0; left: 0; right: 0; height: 4px; }
+  .slot.heal-slot { border-color: #4ade80; background: rgba(20, 83, 45, 0.75); }
+  #btn-swap-mode {
+    height: clamp(44px, 9vh, 52px); padding: 0 10px; border-radius: 12px;
+    background: rgba(15, 23, 42, 0.88); color: #e2e8f0; border: 2px solid rgba(255,255,255,0.35);
+    font-weight: 900; font-size: 12px; cursor: pointer; white-space: nowrap;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #btn-swap-mode.on {
+    background: #0284c7; border-color: #7dd3fc; color: #fff;
+    box-shadow: 0 0 14px rgba(56, 189, 248, 0.8);
+  }
+  #drag-ghost {
+    position: fixed; z-index: 250; pointer-events: none; display: none;
+    width: 64px; height: 60px; border-radius: 12px; background: rgba(15,23,42,0.92);
+    border: 2.5px solid #facc15; align-items: center; justify-content: center;
+    flex-direction: column; transform: translate(-50%,-50%); box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+  }
+
+  /* 現在の武器・弾薬リロード表示 */
+  #reload-bar-wrap {
+    position: fixed; top: 58%; left: 50%; transform: translateX(-50%);
+    width: 130px; height: 10px; background: rgba(0,0,0,0.7); border-radius: 99px;
+    border: 1.5px solid #fff; overflow: hidden; display: none; z-index: 45; pointer-events: none;
+  }
+  #reload-bar-fill { width: 0%; height: 100%; background: #facc15; }
+
+  /* タッチ操作レイヤー（スコープより必ず上の z-index: 55） */
+  #touch-controls {
+    display: none; position: fixed; inset: 0; z-index: 55; pointer-events: none;
+  }
+  #look-zone {
+    position: fixed; top: 0; right: 0; width: 55%; height: 100%;
+    z-index: 50; pointer-events: auto; touch-action: none;
+  }
+  /* 左ジョイスティック */
+  #joy-zone {
+    position: fixed; left: 0; bottom: 0; width: 45%; height: 65%;
+    z-index: 56; pointer-events: auto; touch-action: none;
+  }
+  #joy-base {
+    position: fixed; left: max(28px, env(safe-area-inset-left)); bottom: max(26px, env(safe-area-inset-bottom));
+    width: 118px; height: 118px; border-radius: 50%;
+    background: rgba(255,255,255,0.14); border: 2.5px solid rgba(255,255,255,0.4);
+    pointer-events: none; display: flex; align-items: center; justify-content: center;
+  }
+  #joy-stick {
+    width: 50px; height: 50px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #fff, #cbd5e1);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.1s;
+  }
+  #joy-stick.sprint { background: radial-gradient(circle at 35% 35%, #fef08a, #f59e0b); }
+
+  /* 右下4ボタン（厳密配置：撃つ＝右下角、狙う＝撃つの真上、跳ぶ＝撃つの左隣、装填＝斜め左上） */
+  #action-pad {
+    position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom));
+    width: 186px; height: 186px; z-index: 60; pointer-events: none;
+  }
+  .act-btn {
+    position: absolute; border-radius: 50%; border: 2.5px solid rgba(255,255,255,0.65);
+    color: #fff; font-weight: 900; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; pointer-events: auto; touch-action: none;
+    box-shadow: 0 5px 16px rgba(0,0,0,0.5); text-shadow: 0 1px 3px #000;
+    transition: transform 0.08s, box-shadow 0.12s;
+  }
+  .act-btn:active, .act-btn.pressed { transform: scale(0.92); }
+
+  /* 撃つ：右下角 */
+  #btn-fire {
+    right: 0; bottom: 0; width: 84px; height: 84px;
+    background: radial-gradient(circle at 30% 30%, #f87171, #dc2626);
+    border-color: #fecaca; font-size: 16px;
+  }
+  /* 狙う：撃つの真上 */
+  #btn-aim {
+    right: 9px; bottom: 98px; width: 66px; height: 66px;
+    background: rgba(15, 23, 42, 0.82); border-color: #94a3b8; font-size: 13px;
+  }
+  #btn-aim.ads-on {
+    background: radial-gradient(circle, #0ea5e9, #0369a1);
+    border-color: #fde047; color: #fef08a;
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.95), 0 0 8px rgba(250, 204, 21, 0.85);
+  }
+  /* 跳ぶ：撃つの左隣 */
+  #btn-jump {
+    right: 98px; bottom: 9px; width: 66px; height: 66px;
+    background: rgba(22, 163, 74, 0.84); border-color: #bbf7d0; font-size: 13px;
+  }
+  /* 装填：斜め左上 */
+  #btn-reload {
+    right: 98px; bottom: 94px; width: 58px; height: 58px;
+    background: rgba(217, 119, 6, 0.84); border-color: #fde68a; font-size: 11px;
+  }
+
+  /* 条件付きコンテキストボタン（降下・グライダー・拾う/開く） */
+  #context-btns {
+    position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: 215px;
+    display: flex; flex-direction: column; gap: 8px; align-items: flex-end;
+    z-index: 62; pointer-events: none;
+  }
+  .ctx-btn {
+    display: none; pointer-events: auto; touch-action: none;
+    padding: 10px 16px; border-radius: 999px; font-weight: 900; font-size: 14px;
+    color: #111; border: 2.5px solid #fff; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.55); white-space: nowrap;
+  }
+  #btn-drop { background: linear-gradient(135deg, #facc15, #f97316); }
+  #btn-glider { background: linear-gradient(135deg, #38bdf8, #818cf8); color: #fff; }
+  #btn-interact { background: linear-gradient(135deg, #4ade80, #facc15); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+
+  /* PC用インタラクトヒント */
+  #pc-hint {
+    position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.88); border: 2px solid #facc15; border-radius: 10px;
+    padding: 6px 14px; font-size: 13px; font-weight: 800; display: none; z-index: 48;
+  }
+
+  /* タイトル＆結果オーバーレイ */
+  .screen-overlay {
+    position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 50% 35%, rgba(30, 58, 138, 0.85), rgba(11, 16, 32, 0.96));
+    padding: 16px; overflow-y: auto;
+  }
+  .card {
+    background: rgba(15, 23, 42, 0.92); border: 2.5px solid rgba(250, 204, 21, 0.65);
+    border-radius: 22px; padding: clamp(16px, 3.5vh, 28px); max-width: 520px; width: 100%;
+    text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.65);
+  }
+  .logo {
+    font-size: clamp(32px, 7vh, 52px); font-weight: 900; letter-spacing: 3px;
+    background: linear-gradient(180deg, #fef08a 0%, #facc15 55%, #f97316 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 4px 10px rgba(0,0,0,0.7));
+  }
+  .sub-logo { font-size: 13px; font-weight: 800; color: #38bdf8; margin-bottom: 12px; letter-spacing: 1px; }
+  .desc-box {
+    background: rgba(255,255,255,0.07); border-radius: 12px; padding: 10px 12px;
+    font-size: 12px; line-height: 1.55; color: #e2e8f0; text-align: left; margin-bottom: 14px;
+  }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 10px; }
+  .primary-btn {
+    width: 100%; padding: 13px 20px; border-radius: 14px; border: none;
+    background: linear-gradient(135deg, #facc15, #f97316); color: #111;
+    font-size: 18px; font-weight: 900; cursor: pointer;
+    box-shadow: 0 6px 20px rgba(249, 115, 22, 0.45);
+  }
+  .primary-btn:active { transform: scale(0.97); }
+  .sec-btn {
+    flex: 1; min-width: 150px; padding: 9px 12px; border-radius: 10px;
+    background: rgba(30, 41, 59, 0.95); color: #fff; border: 1.5px solid rgba(255,255,255,0.3);
+    font-size: 12px; font-weight: 800; cursor: pointer;
+  }
+  .sec-btn.active { border-color: #4ade80; color: #86efac; }
+  #end-screen { display: none; }
+  .rank-big { font-size: 46px; font-weight: 900; color: #facc15; margin: 4px 0; }
+  .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+  .stat-cell { background: rgba(255,255,255,0.08); border-radius: 10px; padding: 8px; }
+  .stat-val { font-size: 20px; font-weight: 900; color: #38bdf8; }
+  .stat-lbl { font-size: 11px; color: #cbd5e1; }
+
+  /* 横画面低身長スマホ向けコンパクト調整 */
+  @media (max-height: 460px) {
+    #vitals-panel { width: 195px; padding: 5px 8px; }
+    .bar-track { height: 15px; }
+    .bar-track.hp-track { height: 20px; }
+    .bar-text { font-size: 12px; }
+    .hp-track .bar-text { font-size: 14px; }
+    #minimap-wrap { width: 84px; height: 84px; }
+    #action-pad { width: 162px; height: 162px; right: max(12px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); }
+    #btn-fire { width: 72px; height: 72px; font-size: 14px; }
+    #btn-aim { right: 7px; bottom: 84px; width: 58px; height: 58px; font-size: 11px; }
+    #btn-jump { right: 84px; bottom: 7px; width: 58px; height: 58px; font-size: 11px; }
+    #btn-reload { right: 84px; bottom: 80px; width: 50px; height: 50px; font-size: 10px; }
+    #context-btns { bottom: 180px; }
+    #joy-base { width: 96px; height: 96px; bottom: 14px; }
+    #joy-stick { width: 42px; height: 42px; }
+    .slot { width: 56px; height: 50px; }
+    .slot-icon { font-size: 18px; }
+    #btn-swap-mode { height: 40px; font-size: 11px; padding: 0 8px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="portrait-banner">
+  <span>📱 横向きにすると操作しやすいよ！</span>
+  <button id="btn-dismiss-portrait">このまま遊ぶ</button>
+</div>
+
+<!-- オーバーレイ（pointer-events: none !important; z-index: 15） -->
+<div id="damage-flash"></div>
+<div id="low-hp-pulse"></div>
+<div id="storm-overlay"></div>
+<div id="scope-overlay">
+  <div class="scope-ring"></div>
+  <div class="scope-h"></div>
+  <div class="scope-v"></div>
+  <div class="scope-dot"></div>
+</div>
+<div id="crosshair">
+  <div class="ch-wrap">
+    <div class="ch-line ch-top"></div>
+    <div class="ch-line ch-bot"></div>
+    <div class="ch-line ch-left"></div>
+    <div class="ch-line ch-right"></div>
+    <div class="ch-dot"></div>
+  </div>
+</div>
+<div id="hitmarker"></div>
+
+<div id="enemy-bars"></div>
+<div id="dmg-layer"></div>
+
+<!-- HUD -->
+<div id="hud">
+  <div id="vitals-panel">
+    <div class="bar-row">
+      <div class="bar-icon">🛡️</div>
+      <div class="bar-track">
+        <div class="bar-trail" id="shield-trail"></div>
+        <div class="bar-fill" id="shield-fill"></div>
+        <div class="bar-text" id="shield-text">50 / 100</div>
+      </div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-icon">❤️</div>
+      <div class="bar-track hp-track">
+        <div class="bar-trail" id="hp-trail"></div>
+        <div class="bar-fill" id="hp-fill"></div>
+        <div class="bar-text" id="hp-text">100 / 100</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="top-center">
+    <div id="match-pills">
+      <div class="pill">🥚 残り <span id="alive-count">16</span></div>
+      <div class="pill">💥 <span id="kill-count">0</span> キル</div>
+      <div class="pill storm" id="storm-pill">🌀 縮小まで 30s</div>
+    </div>
+    <div id="poi-label">バトルバス上空</div>
+  </div>
+
+  <div id="top-right">
+    <div id="minimap-wrap"><canvas id="minimap" width="160" height="160"></canvas></div>
+    <div id="hud-util-btns">
+      <button class="util-btn" id="btn-hud-fs">📱 横全画面</button>
+      <button class="util-btn" id="btn-hud-touch">🎮 タッチ:ON</button>
+    </div>
+  </div>
+
+  <div id="killfeed"></div>
+  <div id="center-toast"></div>
+</div>
+
+<div id="reload-bar-wrap"><div id="reload-bar-fill"></div></div>
+<div id="pc-hint"></div>
+
+<!-- ホットバー（武器3＋回復1＋入替ボタン） -->
+<div id="hotbar-wrap">
+  <div id="hotbar">
+    <div class="slot active" data-slot="0"><span class="slot-num">1</span><div class="slot-icon">🔫</div><div class="slot-name">AR</div><div class="slot-ammo">30</div><div class="slot-rarity"></div></div>
+    <div class="slot" data-slot="1"><span class="slot-num">2</span><div class="slot-icon">➖</div><div class="slot-name">空き</div><div class="slot-ammo"></div><div class="slot-rarity"></div></div>
+    <div class="slot" data-slot="2"><span class="slot-num">3</span><div class="slot-icon">➖</div><div class="slot-name">空き</div><div class="slot-ammo"></div><div class="slot-rarity"></div></div>
+    <div class="slot heal-slot" data-slot="3"><span class="slot-num">4</span><div class="slot-icon">🍳</div><div class="slot-name">回復</div><div class="slot-ammo" id="heal-count">x2</div></div>
+  </div>
+  <button id="btn-swap-mode">⇄ 入替</button>
+</div>
+<div id="drag-ghost"></div>
+
+<!-- タッチ操作レイヤー -->
+<div id="touch-controls">
+  <div id="look-zone"></div>
+  <div id="joy-zone"></div>
+  <div id="joy-base"><div id="joy-stick"></div></div>
+
+  <div id="context-btns">
+    <button class="ctx-btn" id="btn-drop">🪂 降下！</button>
+    <button class="ctx-btn" id="btn-glider">☂️ グライダー</button>
+    <button class="ctx-btn" id="btn-interact">🎁 拾う / 開く</button>
+  </div>
+
+  <div id="action-pad">
+    <button class="act-btn" id="btn-fire">🔥<br>撃つ</button>
+    <button class="act-btn" id="btn-aim">🎯<br>狙う</button>
+    <button class="act-btn" id="btn-jump">⬆️<br>跳ぶ</button>
+    <button class="act-btn" id="btn-reload">🔄<br>装填</button>
+  </div>
+</div>
+
+<!-- タイトル画面 -->
+<div class="screen-overlay" id="title-screen">
+  <div class="card">
+    <div class="logo">🥚 EGGNITE</div>
+    <div class="sub-logo">ゼロビルド・横画面バトルロイヤル</div>
+    <div class="desc-box">
+      🥚 頭が卵の16人が戦う3Dバトルロイヤル！<br>
+      🗺️ 5大エリア（タマゴタウン／オムレツタワー／スクランブル農場／ゆでたまご湖／タマゴ基地）＆宝箱を漁って最強武器を揃えよう。<br>
+      📱 <b>スマホ</b>：左スティック移動・右画面で視点・4ボタン操作。武器は「⇄ 入替」またはドラッグで並び替え可能！<br>
+      💻 <b>PC</b>：WASD移動 / マウス視点・左クリック射撃・右クリック狙う / Space跳ぶ / R装填 / E拾う / 1-4スロット
+    </div>
+    <div class="btn-row">
+      <button class="sec-btn" id="btn-title-fs">📱 横画面フルスクリーン</button>
+      <button class="sec-btn" id="btn-title-touch">🎮 タッチ操作: 自動</button>
+    </div>
+    <button class="primary-btn" id="btn-start">🚌 バトル開始！</button>
+  </div>
+</div>
+
+<!-- 結果画面 -->
+<div class="screen-overlay" id="end-screen">
+  <div class="card">
+    <div id="end-badge" class="sub-logo">MATCH FINISHED</div>
+    <div class="rank-big" id="end-rank">#1 EGG ROYALE!</div>
+    <div id="end-msg" style="font-size:14px;color:#e2e8f0;margin-bottom:8px;">卵の頂点に立った！</div>
+    <div class="stats-grid">
+      <div class="stat-cell"><div class="stat-val" id="stat-kills">0</div><div class="stat-lbl">キル数</div></div>
+      <div class="stat-cell"><div class="stat-val" id="stat-dmg">0</div><div class="stat-lbl">与ダメージ</div></div>
+      <div class="stat-cell"><div class="stat-val" id="stat-time">0:00</div><div class="stat-lbl">生存時間</div></div>
+    </div>
+    <button class="primary-btn" id="btn-retry">🔄 もう一度戦う！</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+  'use strict';
+
+  // ==========================================
+  // 1. サウンド（Web Audio API 合成）
+  // ==========================================
+  let audioCtx = null;
+  function initAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  function playTone(freq, endFreq, dur, type = 'sawtooth', vol = 0.14) {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + dur);
+  }
+  function playNoise(dur, vol = 0.16, highpass = 300) {
+    if (!audioCtx) return;
+    const len = Math.floor(audioCtx.sampleRate * dur);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const flt = audioCtx.createBiquadFilter();
+    flt.type = 'highpass'; flt.frequency.value = highpass;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(vol, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    src.connect(flt); flt.connect(g); g.connect(audioCtx.destination);
+    src.start();
+  }
+  const SFX = {
+    shoot(type) {
+      if (type === 'sniper') { playNoise(0.24, 0.28, 120); playTone(220, 45, 0.25, 'sawtooth', 0.22); }
+      else if (type === 'shotgun') { playNoise(0.18, 0.26, 180); playTone(140, 40, 0.18, 'square', 0.18); }
+      else if (type === 'launcher') { playTone(180, 70, 0.22, 'triangle', 0.22); playNoise(0.12, 0.12, 400); }
+      else if (type === 'smg') { playNoise(0.06, 0.12, 700); playTone(420, 180, 0.05, 'square', 0.09); }
+      else { playNoise(0.09, 0.16, 450); playTone(320, 110, 0.08, 'sawtooth', 0.12); }
+    },
+    explode() { playNoise(0.42, 0.32, 60); playTone(110, 28, 0.4, 'sine', 0.28); },
+    hit(head) { playTone(head ? 1100 : 720, head ? 1500 : 480, 0.08, 'triangle', head ? 0.22 : 0.14); },
+    hurt() { playTone(170, 70, 0.16, 'sawtooth', 0.2); },
+    loot() { playTone(520, 880, 0.14, 'sine', 0.14); },
+    chest() { playTone(440, 660, 0.12, 'triangle', 0.16); setTimeout(() => playTone(660, 990, 0.2, 'triangle', 0.18), 100); },
+    heal() { playTone(380, 760, 0.3, 'sine', 0.16); },
+    jump() { playTone(200, 420, 0.12, 'sine', 0.1); },
+    reload() { playTone(260, 520, 0.1, 'square', 0.08); },
+    kill() { playTone(523, 784, 0.12, 'triangle', 0.18); setTimeout(() => playTone(784, 1046, 0.22, 'triangle', 0.2), 110); }
+  };
+
+  // ==========================================
+  // 2. ゲーム定数・武器＆POIデータ
+  // ==========================================
+  const ISLAND_RADIUS = 172;
+  const RARITIES = [
+    { id: 0, name: 'コモン', color: '#9ca3af', mult: 1.0 },
+    { id: 1, name: 'アンコモン', color: '#22c55e', mult: 1.1 },
+    { id: 2, name: 'レア', color: '#3b82f6', mult: 1.22 },
+    { id: 3, name: 'エピック', color: '#a855f7', mult: 1.35 },
+    { id: 4, name: 'レジェンド', color: '#f59e0b', mult: 1.5 }
+  ];
+
+  const WEAPON_DEFS = {
+    ar:       { id: 'ar',       name: 'アサルト', icon: '🔫', dmg: 22, rate: 0.15, mag: 30, reload: 1.7, spread: 0.018, adsSpread: 0.005, range: 170, pellets: 1, auto: true,  zoom: 46, scope: false },
+    shotgun:  { id: 'shotgun',  name: 'ショットガン', icon: '💥', dmg: 14, rate: 0.82, mag: 8,  reload: 2.0, spread: 0.072, adsSpread: 0.048, range: 55,  pellets: 7, auto: false, zoom: 56, scope: false },
+    smg:      { id: 'smg',      name: 'SMG',     icon: '⚡', dmg: 14, rate: 0.085,mag: 36, reload: 1.4, spread: 0.032, adsSpread: 0.014, range: 110, pellets: 1, auto: true,  zoom: 52, scope: false },
+    sniper:   { id: 'sniper',   name: 'スナイパー', icon: '🎯', dmg: 76, rate: 1.25, mag: 5,  reload: 2.3, spread: 0.05,  adsSpread: 0.0005,range: 280, pellets: 1, auto: false, zoom: 18, scope: true  },
+    launcher: { id: 'launcher', name: 'エッグ砲', icon: '🥚', dmg: 68, rate: 1.35, mag: 4,  reload: 2.4, spread: 0.012, adsSpread: 0.006, range: 140, pellets: 1, auto: false, zoom: 50, scope: false, projectile: true }
+  };
+
+  function makeWeapon(typeId, rarityId) {
+    const def = WEAPON_DEFS[typeId];
+    return { type: typeId, rarity: rarityId, ammo: def.mag };
+  }
+
+  const POIS = [
+    { name: 'タマゴタウン', x: 0, z: 0, r: 36, color: '#facc15' },
+    { name: 'オムレツタワー', x: 68, z: -64, r: 28, color: '#fb923c' },
+    { name: 'スクランブル農場', x: -74, z: -56, r: 32, color: '#a3e635' },
+    { name: 'ゆでたまご湖', x: -56, z: 68, r: 34, color: '#38bdf8' },
+    { name: 'タマゴ基地', x: 72, z: 64, r: 30, color: '#f87171' }
+  ];
+
+  const BOT_NAMES = [
+    'たまごマン', 'オムライス大佐', 'ゆでたまご先輩', 'スクランブル王', '半熟スナイパー',
+    '目玉焼きナイト', 'たまごボーロ', 'プリン伯爵', 'タルタル将軍', 'だし巻き忍者',
+    '温泉たまご', 'エッグベネディクト', 'カスタード姫', 'たまごかけ侍', 'ゴールデンエッグ'
+  ];
+
+  // ==========================================
+  // 3. UI要素参照 & 設定状態
+  // ==========================================
+  const $ = id => document.getElementById(id);
+  const elHud = $('hud');
+  const elHotbarWrap = $('hotbar-wrap');
+  const elTouch = $('touch-controls');
+  const elScope = $('scope-overlay');
+  const elCrosshair = $('crosshair');
+  const elHitmarker = $('hitmarker');
+  const elHpFill = $('hp-fill'), elHpTrail = $('hp-trail'), elHpText = $('hp-text');
+  const elShFill = $('shield-fill'), elShTrail = $('shield-trail'), elShText = $('shield-text');
+  const elLowHpPulse = $('low-hp-pulse'), elDmgFlash = $('damage-flash'), elStormOv = $('storm-overlay');
+  const elAlive = $('alive-count'), elKills = $('kill-count'), elStormPill = $('storm-pill'), elPoi = $('poi-label');
+  const elKillfeed = $('killfeed'), elToast = $('center-toast'), elPcHint = $('pc-hint');
+  const elReloadWrap = $('reload-bar-wrap'), elReloadFill = $('reload-bar-fill');
+  const elBtnDrop = $('btn-drop'), elBtnGlider = $('btn-glider'), elBtnInteract = $('btn-interact');
+  const elBtnAim = $('btn-aim'), elBtnSwap = $('btn-swap-mode'), elDragGhost = $('drag-ghost');
+  const elEnemyBars = $('enemy-bars'), elDmgLayer = $('dmg-layer');
+  const minimapCanvas = $('minimap'), mmCtx = minimapCanvas.getContext('2d');
+
+  let touchMode = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+  let portraitDismissed = false;
+  let swapMode = false;
+  let swapFirstSlot = -1;
+
+  function updateOrientationUI() {
+    const isPortrait = window.innerHeight > window.innerWidth;
+    $('portrait-banner').style.display = (isPortrait && touchMode && !portraitDismissed) ? 'flex' : 'none';
+  }
+  $('btn-dismiss-portrait').addEventListener('click', () => {
+    portraitDismissed = true;
+    $('portrait-banner').style.display = 'none';
+  });
+
+  async function requestLandscapeFullscreen() {
+    try {
+      const el = document.documentElement;
+      if (!document.fullscreenElement) {
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+      }
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock('landscape').catch(() => {});
+      }
+      showToast('横画面フルスクリーン切替完了！');
+    } catch (e) {
+      showToast('端末を横に傾けて遊んでね📱');
+    }
+  }
+  $('btn-title-fs').addEventListener('click', requestLandscapeFullscreen);
+  $('btn-hud-fs').addEventListener('click', requestLandscapeFullscreen);
+
+  function syncTouchModeUI() {
+    $('btn-title-touch').textContent = touchMode ? '🎮 タッチ操作: ON' : '🎮 タッチ操作: OFF';
+    $('btn-title-touch').classList.toggle('active', touchMode);
+    $('btn-hud-touch').textContent = touchMode ? '🎮 タッチ:ON' : '🎮 タッチ:OFF';
+    if (gameRunning) {
+      elTouch.style.display = touchMode ? 'block' : 'none';
+    }
+    updateOrientationUI();
+  }
+  $('btn-title-touch').addEventListener('click', () => { touchMode = !touchMode; syncTouchModeUI(); });
+  $('btn-hud-touch').addEventListener('click', () => {
+    touchMode = !touchMode;
+    syncTouchModeUI();
+    if (!touchMode && document.pointerLockElement !== renderer.domElement) {
+      renderer.domElement.requestPointerLock && renderer.domElement.requestPointerLock();
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (camera && renderer) {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+    updateOrientationUI();
+  });
+
+  // ==========================================
+  // 4. Three.js シーン構築
+  // ==========================================
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x7dd3fc);
+  scene.fog = new THREE.FogExp2(0x93c5fd, 0.0028);
+
+  const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.15, 520);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+  renderer.shadowMap.enabled = false;
+  document.body.appendChild(renderer.domElement);
+
+  const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x365314, 0.88);
+  scene.add(hemiLight);
+  const sunLight = new THREE.DirectionalLight(0xfffbeb, 0.95);
+  sunLight.position.set(120, 180, 90);
+  scene.add(sunLight);
+
+  // 地形高さ関数（ゆでたまご湖はくぼみ、周囲はなだらかな丘）
+  function getTerrainHeight(x, z) {
+    const dist = Math.hypot(x, z);
+    if (dist > ISLAND_RADIUS + 8) return -3.2;
+    const lakeDist = Math.hypot(x - (-56), z - 68);
+    if (lakeDist < 26) {
+      const t = Math.max(0, 1 - lakeDist / 26);
+      return -1.6 * Math.sin(t * Math.PI * 0.5) + 0.3;
+    }
+    let h = Math.sin(x * 0.025) * Math.cos(z * 0.025) * 3.4
+          + Math.sin((x + z) * 0.015) * 2.2
+          + Math.cos(x * 0.05 - z * 0.04) * 0.8;
+    // タマゴタウン中央は平らに
+    const townD = Math.hypot(x, z);
+    if (townD < 32) h *= Math.max(0, (townD - 18) / 14);
+    // 島の外周を海へ落とす
+    if (dist > ISLAND_RADIUS - 18) {
+      const edge = (dist - (ISLAND_RADIUS - 18)) / 26;
+      h = h * (1 - edge) - 3.2 * edge;
+    }
+    return Math.max(-3.2, h);
+  }
+
+  // ワールド用コンテナ（リトライ時に動的オブジェクトだけ消す）
+  const staticGroup = new THREE.Group();
+  const dynamicGroup = new THREE.Group();
+  scene.add(staticGroup);
+  scene.add(dynamicGroup);
+
+  // コライダー（直方体＆スロープ）
+  const colliders = [];   // { minX, maxX, minY, maxY, minZ, maxZ, climbable? }
+  const ramps = [];       // { minX, maxX, minZ, maxZ, axis:'x'|'z', y0, y1 }
+  const shootMeshes = []; // 射撃遮蔽物メッシュ
+
+  function addBox(w, h, d, x, y, z, color, solid = true, addShoot = true) {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      new THREE.MeshLambertMaterial({ color })
+    );
+    mesh.position.set(x, y, z);
+    staticGroup.add(mesh);
+    if (solid) {
+      colliders.push({
+        minX: x - w / 2, maxX: x + w / 2,
+        minY: y - h / 2, maxY: y + h / 2,
+        minZ: z - d / 2, maxZ: z + d / 2
+      });
+    }
+    if (addShoot) shootMeshes.push(mesh);
+    return mesh;
+  }
+
+  function addRamp(w, d, x, z, y0, y1, axis, color) {
+    const dx = axis === 'x' ? w : 0;
+    const dz = axis === 'z' ? d : 0;
+    const len = Math.hypot(axis === 'x' ? w : d, y1 - y0);
+    const angle = Math.atan2(y1 - y0, axis === 'x' ? w : d);
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(axis === 'x' ? len : w, 0.45, axis === 'z' ? len : d),
+      new THREE.MeshLambertMaterial({ color })
+    );
+    mesh.position.set(x, (y0 + y1) / 2, z);
+    if (axis === 'x') mesh.rotation.z = angle;
+    else mesh.rotation.x = -angle;
+    staticGroup.add(mesh);
+    shootMeshes.push(mesh);
+    ramps.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, axis, y0, y1 });
+  }
+
+  function buildWorld() {
+    // 地面メッシュ
+    const seg = 96;
+    const size = (ISLAND_RADIUS + 20) * 2;
+    const geo = new THREE.PlaneGeometry(size, size, seg, seg);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const colors = [];
+    const cGrass1 = new THREE.Color(0x4d9a3d);
+    const cGrass2 = new THREE.Color(0x65a30d);
+    const cSand = new THREE.Color(0xe7c88a);
+    const cTown = new THREE.Color(0x94a3b8);
+    const cFarm = new THREE.Color(0xa16207);
+
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i), vz = pos.getZ(i);
+      const vy = getTerrainHeight(vx, vz);
+      pos.setY(i, vy);
+      const dist = Math.hypot(vx, vz);
+      const lakeD = Math.hypot(vx + 56, vz - 68);
+      let c = cGrass1;
+      if (dist > ISLAND_RADIUS - 16 || lakeD < 28) c = cSand;
+      else if (dist < 25) c = cTown;
+      else if (Math.hypot(vx + 74, vz + 56) < 24) c = cFarm;
+      else c = (Math.sin(vx * 0.08) * Math.cos(vz * 0.08) > 0) ? cGrass1 : cGrass2;
+      colors.push(c.r, c.g, c.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const terrain = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    staticGroup.add(terrain);
+    shootMeshes.push(terrain);
+
+    // 海＆ゆでたまご湖の水面
+    const sea = new THREE.Mesh(
+      new THREE.PlaneGeometry(1000, 1000),
+      new THREE.MeshLambertMaterial({ color: 0x0284c7, transparent: true, opacity: 0.86 })
+    );
+    sea.rotation.x = -Math.PI / 2;
+    sea.position.y = -0.8;
+    staticGroup.add(sea);
+
+    // ① タマゴタウン（中央）：黄金の卵モニュメント＆2階建てエッグカフェ
+    const ty = getTerrainHeight(0, 0);
+    addBox(8, 1.2, 8, 0, ty + 0.6, 0, 0x64748b);
+    const goldEgg = new THREE.Mesh(
+      new THREE.SphereGeometry(2.6, 18, 16),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.45, roughness: 0.25 })
+    );
+    goldEgg.scale.set(1, 1.38, 1);
+    goldEgg.position.set(0, ty + 4.4, 0);
+    staticGroup.add(goldEgg);
+    shootMeshes.push(goldEgg);
+    colliders.push({ minX: -2.6, maxX: 2.6, minY: ty, maxY: ty + 8, minZ: -2.6, maxZ: 2.6 });
+
+    // 2階建てエッグカフェ (x: 15, z: -12)
+    buildHouse(15, -12, 12, 10, 0xfef3c7, 0xd97706, true);
+    buildHouse(-16, 13, 10, 9, 0xe0f2fe, 0x0284c7, false);
+    buildHouse(-15, -15, 9, 9, 0xfce7f3, 0xdb2777, false);
+
+    // ② オムレツタワー (68, -64)：階段で登れる監視塔
+    const oy = getTerrainHeight(68, -64);
+    addBox(12, 0.8, 12, 68, oy + 0.4, -64, 0x78716c);
+    addBox(1.2, 10, 1.2, 62.6, oy + 5, -69.4, 0x92400e);
+    addBox(1.2, 10, 1.2, 73.4, oy + 5, -69.4, 0x92400e);
+    addBox(1.2, 10, 1.2, 62.6, oy + 5, -58.6, 0x92400e);
+    addBox(1.2, 10, 1.2, 73.4, oy + 5, -58.6, 0x92400e);
+    // 2階床・屋上床
+    addBox(12, 0.6, 12, 68, oy + 4.8, -64, 0xd97706);
+    addBox(12, 0.6, 12, 68, oy + 9.6, -64, 0xf59e0b);
+    // 屋上手すり
+    addBox(12, 1.1, 0.5, 68, oy + 10.4, -70, 0xb45309);
+    addBox(12, 1.1, 0.5, 68, oy + 10.4, -58, 0xb45309);
+    addBox(0.5, 1.1, 12, 74, oy + 10.4, -64, 0xb45309);
+    // 外付けスロープ階段（1F→2F→屋上）
+    addRamp(3.4, 9.5, 60.2, -64, oy + 0.5, oy + 5.0, 'z', 0xca8a04);
+    addRamp(9.5, 3.4, 68, -71.8, oy + 5.0, oy + 9.8, 'x', 0xca8a04);
+
+    // ③ スクランブル農場 (-74, -56)：赤い納屋＆サイロ
+    buildHouse(-74, -56, 15, 11, 0xdc2626, 0x7f1d1d, false);
+    const sy = getTerrainHeight(-60, -56);
+    const silo = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 14, 14), new THREE.MeshLambertMaterial({ color: 0xcbd5e1 }));
+    silo.position.set(-60, sy + 7, -56);
+    staticGroup.add(silo); shootMeshes.push(silo);
+    colliders.push({ minX: -64, maxX: -56, minY: sy, maxY: sy + 14, minZ: -60, maxZ: -52 });
+    const siloCap = new THREE.Mesh(new THREE.SphereGeometry(4, 14, 10), new THREE.MeshLambertMaterial({ color: 0xef4444 }));
+    siloCap.position.set(-60, sy + 14, -56);
+    staticGroup.add(siloCap);
+
+    // ④ ゆでたまご湖 (-56, 68)：木製の橋＆湖畔小屋
+    addBox(46, 0.6, 5.2, -56, 0.4, 68, 0x92400e);
+    addBox(46, 0.7, 0.4, -56, 1.1, 65.5, 0x78350f);
+    addBox(46, 0.7, 0.4, -56, 1.1, 70.5, 0x78350f);
+    buildHouse(-32, 86, 9, 8, 0xa16207, 0x451a03, false);
+
+    // ⑤ タマゴ基地 (72, 64)：バンカー＆土嚢バリケード
+    buildHouse(72, 64, 14, 12, 0x475569, 0x1e293b, true);
+    const by = getTerrainHeight(72, 64);
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const sx = 72 + Math.cos(ang) * 16;
+      const sz = 64 + Math.sin(ang) * 16;
+      addBox(4.2, 1.4, 1.4, sx, getTerrainHeight(sx, sz) + 0.7, sz, 0xa8a29e);
+    }
+
+    // 自然オブジェクト（木・岩）を島全体に配置
+    let seed = 4219;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    for (let i = 0; i < 110; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = 24 + Math.sqrt(rand()) * (ISLAND_RADIUS - 36);
+      const tx = Math.cos(a) * r, tz = Math.sin(a) * r;
+      if (POIS.some(p => Math.hypot(tx - p.x, tz - p.z) < 22)) continue;
+      const th = getTerrainHeight(tx, tz);
+      if (th < 0.2) continue;
+      if (rand() < 0.72) {
+        // 木
+        const trunkH = 3.5 + rand() * 2.5;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, trunkH, 7), new THREE.MeshLambertMaterial({ color: 0x78350f }));
+        trunk.position.set(tx, th + trunkH / 2, tz);
+        staticGroup.add(trunk); shootMeshes.push(trunk);
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(2.6 + rand(), 5.2 + rand() * 2, 7), new THREE.MeshLambertMaterial({ color: rand() > 0.5 ? 0x15803d : 0x166534 }));
+        leaf.position.set(tx, th + trunkH + 2.2, tz);
+        staticGroup.add(leaf); shootMeshes.push(leaf);
+        colliders.push({ minX: tx - 0.75, maxX: tx + 0.75, minY: th, maxY: th + trunkH + 4, minZ: tz - 0.75, maxZ: tz + 0.75 });
+      } else {
+        // 岩
+        const rs = 1.4 + rand() * 1.8;
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rs, 0), new THREE.MeshLambertMaterial({ color: 0x64748b }));
+        rock.position.set(tx, th + rs * 0.65, tz);
+        rock.rotation.set(rand(), rand(), rand());
+        staticGroup.add(rock); shootMeshes.push(rock);
+        colliders.push({ minX: tx - rs * 0.8, maxX: tx + rs * 0.8, minY: th, maxY: th + rs * 1.4, minZ: tz - rs * 0.8, maxZ: tz + rs * 0.8 });
+      }
+    }
+  }
+
+  function buildHouse(cx, cz, w, d, wallCol, roofCol, twoStory) {
+    const y0 = getTerrainHeight(cx, cz);
+    const h = 4.6;
+    const t = 0.6;
+    // 床
+    addBox(w, 0.5, d, cx, y0 + 0.25, cz, 0x94a3b8);
+    // 3方向壁＋正面ドア開口
+    addBox(w, h, t, cx, y0 + h / 2, cz - d / 2, wallCol);
+    addBox(t, h, d, cx - w / 2, y0 + h / 2, cz, wallCol);
+    addBox(t, h, d, cx + w / 2, y0 + h / 2, cz, wallCol);
+    // 正面左右の壁（中央3.2mを入口に）
+    const sideW = (w - 3.2) / 2;
+    addBox(sideW, h, t, cx - w / 2 + sideW / 2, y0 + h / 2, cz + d / 2, wallCol);
+    addBox(sideW, h, t, cx + w / 2 - sideW / 2, y0 + h / 2, cz + d / 2, wallCol);
+
+    if (twoStory) {
+      addBox(w + 0.6, 0.5, d + 0.6, cx, y0 + h + 0.25, cz, roofCol);
+      // 外階段で屋上へ
+      addRamp(2.6, d - 1, cx + w / 2 + 1.5, cz, y0 + 0.4, y0 + h + 0.5, 'z', 0xb45309);
+      // 屋上胸壁
+      addBox(w, 1.0, 0.4, cx, y0 + h + 1.0, cz - d / 2, roofCol);
+      addBox(0.4, 1.0, d, cx - w / 2, y0 + h + 1.0, cz, roofCol);
+    } else {
+      addBox(w + 1, 0.7, d + 1, cx, y0 + h + 0.35, cz, roofCol);
+    }
+  }
+
+  buildWorld();
+
+  // ==========================================
+  // 5. 頭が卵のキャラクター＆バトルバス・ストーム
+  // ==========================================
+  function createEggCharacter(bodyColor, accType) {
+    const g = new THREE.Group();
+
+    // 脚
+    const legGeo = new THREE.CylinderGeometry(0.16, 0.14, 0.78, 8);
+    const legMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const legL = new THREE.Mesh(legGeo, legMat); legL.position.set(-0.2, 0.39, 0);
+    const legR = new THREE.Mesh(legGeo, legMat); legR.position.set(0.2, 0.39, 0);
+    g.add(legL, legR);
+
+    // 胴体
+    const torso = new THREE.Mesh(
+      new THREE.BoxGeometry(0.76, 0.82, 0.44),
+      new THREE.MeshLambertMaterial({ color: bodyColor })
+    );
+    torso.position.y = 1.15;
+    g.add(torso);
+
+    // 腕
+    const armGeo = new THREE.CylinderGeometry(0.12, 0.11, 0.68, 7);
+    const armMat = new THREE.MeshLambertMaterial({ color: bodyColor });
+    const armL = new THREE.Mesh(armGeo, armMat); armL.position.set(-0.52, 1.16, 0);
+    const armR = new THREE.Mesh(armGeo, armMat); armR.position.set(0.52, 1.16, 0.16); armR.rotation.x = -0.9;
+    g.add(armL, armR);
+
+    // 卵ヘッド（ヘッドショット判定用に userData.isHead = true）
+    const headGroup = new THREE.Group();
+    headGroup.position.y = 2.02;
+    const eggMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.42, 14, 12),
+      new THREE.MeshLambertMaterial({ color: 0xfffbeb })
+    );
+    eggMesh.scale.set(1, 1.32, 1);
+    eggMesh.userData.isHead = true;
+    headGroup.add(eggMesh);
+
+    // 目
+    const eyeGeo = new THREE.SphereGeometry(0.065, 8, 8);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+    const eyeL = new THREE.Mesh(eyeGeo, eyeMat); eyeL.position.set(-0.14, 0.05, 0.38);
+    const eyeR = new THREE.Mesh(eyeGeo, eyeMat); eyeR.position.set(0.14, 0.05, 0.38);
+    headGroup.add(eyeL, eyeR);
+
+    // アクセサリー（ハチマキ・サングラス・王冠）
+    if (accType === 0) {
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.43, 0.14, 14), new THREE.MeshLambertMaterial({ color: 0xef4444 }));
+      band.position.y = 0.22;
+      headGroup.add(band);
+    } else if (accType === 1) {
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.14, 0.12), new THREE.MeshBasicMaterial({ color: 0x020617 }));
+      glass.position.set(0, 0.06, 0.40);
+      headGroup.add(glass);
+    } else {
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.3, 6), new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
+      crown.position.y = 0.62;
+      headGroup.add(crown);
+    }
+    g.add(headGroup);
+
+    // 手持ち銃モデル
+    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.68), new THREE.MeshLambertMaterial({ color: 0x334155 }));
+    gun.position.set(0.52, 1.15, 0.58);
+    g.add(gun);
+
+    g.userData = { legL, legR, headGroup, eggMesh, torso, gun };
+    return g;
+  }
+
+  // 一人称武器モデル（カメラ子要素）
+  const fpWeapon = new THREE.Group();
+  const fpBody = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, 0.56), new THREE.MeshLambertMaterial({ color: 0x334155 }));
+  const fpBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.38, 8), new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
+  fpBarrel.rotation.x = Math.PI / 2; fpBarrel.position.z = -0.36;
+  const fpAccent = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.32), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+  fpAccent.position.y = 0.075;
+  fpWeapon.add(fpBody, fpBarrel, fpAccent);
+  fpWeapon.position.set(0.32, -0.26, -0.52);
+  camera.add(fpWeapon);
+  scene.add(camera);
+
+  // バトルバス＆ストームの壁
+  let busMesh = null;
+  let stormMesh = null;
+
+  function createBattleBus() {
+    const g = new THREE.Group();
+    const bus = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.6, 8.2), new THREE.MeshLambertMaterial({ color: 0x2563eb }));
+    g.add(bus);
+    const balloon = new THREE.Mesh(new THREE.SphereGeometry(3.8, 16, 12), new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
+    balloon.scale.set(1, 1.25, 1); balloon.position.y = 6.2;
+    g.add(balloon);
+    dynamicGroup.add(g);
+    return g;
+  }
+
+  function createStormWall() {
+    const geo = new THREE.CylinderGeometry(1, 1, 120, 48, 1, true);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x9333ea, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.y = 50;
+    dynamicGroup.add(m);
+    return m;
+  }
+
+  // ==========================================
+  // 6. ゲーム状態
+  // ==========================================
+  let gameRunning = false;
+  let matchStartTime = 0;
+  let totalDamageDealt = 0;
+  let kills = 0;
+
+  const player = {
+    pos: new THREE.Vector3(),
+    vel: new THREE.Vector3(),
+    yaw: 0, pitch: 0,
+    hp: 100, shield: 50,
+    onGround: false,
+    phase: 'bus', // 'bus' | 'skydive' | 'glider' | 'ground'
+    inventory: [null, null, null],
+    activeSlot: 0,
+    heals: { medkit: 1, shield: 1 },
+    ads: false,
+    reloading: false,
+    reloadEnd: 0,
+    nextFire: 0,
+    recoil: 0
+  };
+
+  let bots = [];
+  let lootItems = [];
+  let chests = [];
+  let projectiles = [];
+  let tracers = [];
+  let explosions = [];
+
+  const storm = {
+    x: 0, z: 0, r: ISLAND_RADIUS + 18,
+    nextX: 0, nextZ: 0, nextR: 105,
+    phase: 0, timer: 28, shrinking: false,
+    dmgTick: 0
+  };
+
+  const busState = { start: new THREE.Vector3(), end: new THREE.Vector3(), t: 0 };
+
+  // ==========================================
+  // 7. 宝箱・地面アイテム生成
+  // ==========================================
+  function spawnChest(x, z, forceY = null) {
+    const y = forceY !== null ? forceY : getTerrainHeight(x, z);
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 0.95), new THREE.MeshLambertMaterial({ color: 0xf59e0b }));
+    box.position.y = 0.45;
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.28, 1.0), new THREE.MeshLambertMaterial({ color: 0xfef08a }));
+    lid.position.y = 0.98;
+    g.add(box, lid);
+    g.position.set(x, y, z);
+    dynamicGroup.add(g);
+    chests.push({ mesh: g, lid, pos: new THREE.Vector3(x, y, z), opened: false });
+  }
+
+  function spawnLoot(x, z, kind, weaponObj = null, forceY = null) {
+    const y = (forceY !== null ? forceY : getTerrainHeight(x, z)) + 0.55;
+    const g = new THREE.Group();
+    let col = 0x4ade80;
+    if (kind === 'weapon') col = RARITIES[weaponObj.rarity].color;
+    else if (kind === 'shield') col = 0x38bdf8;
+    else if (kind === 'medkit') col = 0xfacc15;
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.68, 16),
+      new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2; ring.position.y = -0.42;
+    g.add(ring);
+
+    const orb = new THREE.Mesh(
+      kind === 'weapon' ? new THREE.BoxGeometry(0.8, 0.28, 0.25) : new THREE.OctahedronGeometry(0.36),
+      new THREE.MeshBasicMaterial({ color: col })
+    );
+    g.add(orb);
+    g.position.set(x, y, z);
+    dynamicGroup.add(g);
+
+    const item = { mesh: g, orb, pos: new THREE.Vector3(x, y, z), kind, weapon: weaponObj, collected: false };
+    lootItems.push(item);
+    return item;
+  }
+
+  function randomWeapon(minRarity = 0) {
+    const keys = ['ar', 'shotgun', 'smg', 'sniper', 'launcher'];
+    const weights = [0.30, 0.22, 0.22, 0.16, 0.10];
+    let r = Math.random(), type = 'ar';
+    for (let i = 0; i < keys.length; i++) {
+      r -= weights[i];
+      if (r <= 0) { type = keys[i]; break; }
+    }
+    let rar = minRarity;
+    const p = Math.random();
+    if (p > 0.88) rar = 4;
+    else if (p > 0.68) rar = Math.max(rar, 3);
+    else if (p > 0.42) rar = Math.max(rar, 2);
+    else if (p > 0.18) rar = Math.max(rar, 1);
+    return makeWeapon(type, rar);
+  }
+
+  // ==========================================
+  // 8. マッチ初期化
+  // ==========================================
+  function startMatch() {
+    initAudio();
+    $('title-screen').style.display = 'none';
+    $('end-screen').style.display = 'none';
+    elHud.style.display = 'block';
+    elHotbarWrap.style.display = 'flex';
+    elTouch.style.display = touchMode ? 'block' : 'none';
+    updateOrientationUI();
+
+    // 動的オブジェクト全削除
+    while (dynamicGroup.children.length > 0) dynamicGroup.remove(dynamicGroup.children[0]);
+    elEnemyBars.innerHTML = '';
+    elKillfeed.innerHTML = '';
+
+    bots = []; lootItems = []; chests = []; projectiles = []; tracers = []; explosions = [];
+    kills = 0; totalDamageDealt = 0; matchStartTime = performance.now();
+    swapMode = false; swapFirstSlot = -1; elBtnSwap.classList.remove('on');
+
+    // バトルバス経路
+    const ang = Math.random() * Math.PI * 2;
+    busState.start.set(Math.cos(ang) * 165, 88, Math.sin(ang) * 165);
+    busState.end.set(-Math.cos(ang) * 165, 88, -Math.sin(ang) * 165);
+    busState.t = 0;
+    busMesh = createBattleBus();
+    stormMesh = createStormWall();
+
+    // プレイヤー初期状態
+    player.pos.copy(busState.start);
+    player.vel.set(0, 0, 0);
+    player.yaw = Math.atan2(busState.end.x - busState.start.x, busState.end.z - busState.start.z) + Math.PI;
+    player.pitch = -0.35;
+    player.hp = 100; player.shield = 50;
+    player.phase = 'bus';
+    player.inventory = [makeWeapon('ar', 0), makeWeapon('shotgun', 0), null];
+    player.activeSlot = 0;
+    player.heals = { medkit: 1, shield: 1 };
+    player.ads = false; player.reloading = false; player.nextFire = 0;
+    setADS(false);
+    updateVitalsUI(true);
+    renderHotbar();
+
+    // ストーム初期化
+    storm.x = 0; storm.z = 0; storm.r = ISLAND_RADIUS + 18;
+    storm.nextX = (Math.random() - 0.5) * 90;
+    storm.nextZ = (Math.random() - 0.5) * 90;
+    storm.nextR = 95; storm.phase = 0; storm.timer = 26; storm.shrinking = false;
+
+    // 宝箱配置（各POI＋屋上）
+    const chestSpots = [
+      [15, -12, getTerrainHeight(15,-12) + 5.1],
+      [-16, 13, null], [-15, -15, null], [4, 4, null],
+      [68, -64, getTerrainHeight(68,-64) + 10.1], [68, -64, getTerrainHeight(68,-64) + 5.2],
+      [-74, -56, null], [-68, -50, null],
+      [-56, 68, 0.8], [-32, 86, null],
+      [72, 64, getTerrainHeight(72,64) + 5.1], [72, 64, null]
+    ];
+    chestSpots.forEach(s => spawnChest(s[0], s[1], s[2]));
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2, r = 28 + Math.random() * 115;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (getTerrainHeight(x, z) > 0.3) spawnChest(x, z);
+    }
+
+    // 地面アイテム配置
+    for (let i = 0; i < 42; i++) {
+      const a = Math.random() * Math.PI * 2, r = 10 + Math.random() * 135;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (getTerrainHeight(x, z) < 0.2) continue;
+      const roll = Math.random();
+      if (roll < 0.65) spawnLoot(x, z, 'weapon', randomWeapon(0));
+      else if (roll < 0.83) spawnLoot(x, z, 'shield');
+      else spawnLoot(x, z, 'medkit');
+    }
+
+    // AIボット15体生成
+    const botColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899, 0x14b8a6, 0xf97316];
+    for (let i = 0; i < 15; i++) {
+      const a = (i / 15) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+      const r = 28 + Math.random() * 115;
+      const bx = Math.cos(a) * r, bz = Math.sin(a) * r;
+      const by = Math.max(0.5, getTerrainHeight(bx, bz));
+      const mesh = createEggCharacter(botColors[i % botColors.length], i % 3);
+      mesh.position.set(bx, by, bz);
+      dynamicGroup.add(mesh);
+
+      const barEl = document.createElement('div');
+      barEl.className = 'e-bar';
+      barEl.innerHTML = `<div class="e-name">${BOT_NAMES[i]}</div><div class="e-track"><div class="e-fill" style="width:100%"></div></div>`;
+      barEl.style.display = 'none';
+      elEnemyBars.appendChild(barEl);
+
+      bots.push({
+        id: i, name: BOT_NAMES[i], mesh,
+        pos: new THREE.Vector3(bx, by, bz),
+        vel: new THREE.Vector3(),
+        yaw: Math.random() * Math.PI * 2,
+        hp: 100, maxHp: 100, alive: true,
+        weapon: randomWeapon(Math.random() > 0.6 ? 1 : 0),
+        nextFire: 1.5 + Math.random() * 2,
+        moveTarget: new THREE.Vector3(bx, by, bz),
+        retargetT: 0, strafeDir: Math.random() > 0.5 ? 1 : -1,
+        barEl, barFill: barEl.querySelector('.e-fill')
+      });
+    }
+
+    elKills.textContent = '0';
+    elAlive.textContent = '16';
+    showToast('🚌 好きなタイミングで「降下！」しよう');
+    gameRunning = true;
+
+    if (!touchMode && renderer.domElement.requestPointerLock) {
+      renderer.domElement.requestPointerLock();
+    }
+  }
+
+  $('btn-start').addEventListener('click', startMatch);
+  $('btn-retry').addEventListener('click', startMatch);
+
+  // ==========================================
+  // 9. HP/シールド・ホットバー・武器入替UI
+  // ==========================================
+  function updateVitalsUI(instant = false) {
+    const hp = Math.max(0, Math.ceil(player.hp));
+    const sh = Math.max(0, Math.ceil(player.shield));
+    elHpText.textContent = `${hp} / 100`;
+    elShText.textContent = `${sh} / 100`;
+    elHpFill.style.width = `${hp}%`;
+    elShFill.style.width = `${sh}%`;
+    if (instant) {
+      elHpTrail.style.width = `${hp}%`;
+      elShTrail.style.width = `${sh}%`;
+    } else {
+      setTimeout(() => {
+        elHpTrail.style.width = `${Math.max(0, Math.ceil(player.hp))}%`;
+        elShTrail.style.width = `${Math.max(0, Math.ceil(player.shield))}%`;
+      }, 120);
+    }
+    elHpFill.classList.remove('warn', 'danger');
+    if (hp <= 30) {
+      elHpFill.classList.add('danger');
+      elLowHpPulse.style.display = 'block';
+    } else {
+      elLowHpPulse.style.display = 'none';
+      if (hp <= 60) elHpFill.classList.add('warn');
+    }
+  }
+
+  function renderHotbar() {
+    const slots = document.querySelectorAll('#hotbar .slot');
+    for (let i = 0; i < 3; i++) {
+      const el = slots[i];
+      const w = player.inventory[i];
+      el.classList.toggle('active', i === player.activeSlot);
+      el.classList.toggle('swap-selected', swapMode && i === swapFirstSlot);
+      if (w) {
+        const def = WEAPON_DEFS[w.type];
+        const rar = RARITIES[w.rarity];
+        el.querySelector('.slot-icon').textContent = def.icon;
+        el.querySelector('.slot-name').textContent = def.name;
+        el.querySelector('.slot-ammo').textContent = `${w.ammo}/${def.mag}`;
+        el.querySelector('.slot-rarity').style.background = rar.color;
+      } else {
+        el.querySelector('.slot-icon').textContent = '➖';
+        el.querySelector('.slot-name').textContent = '空き';
+        el.querySelector('.slot-ammo').textContent = '';
+        el.querySelector('.slot-rarity').style.background = 'transparent';
+      }
+    }
+    const totalHeal = player.heals.medkit + player.heals.shield;
+    const hSlot = slots[3];
+    hSlot.querySelector('.slot-icon').textContent = (player.hp < 100 && player.heals.medkit > 0) ? '🍳' : '🧪';
+    hSlot.querySelector('.slot-name').textContent = `焼${player.heals.medkit} 盾${player.heals.shield}`;
+    $('heal-count').textContent = `x${totalHeal}`;
+
+    // 一人称武器カラー更新
+    const cur = player.inventory[player.activeSlot];
+    if (cur) {
+      fpWeapon.visible = (player.phase === 'ground') && !(player.ads && WEAPON_DEFS[cur.type].scope);
+      fpAccent.material.color.set(RARITIES[cur.rarity].color);
+    } else {
+      fpWeapon.visible = false;
+    }
+  }
+
+  function selectSlot(idx) {
+    if (idx === 3) { useHealItem(); return; }
+    if (idx < 0 || idx > 2) return;
+    if (swapMode) {
+      if (swapFirstSlot === -1) {
+        swapFirstSlot = idx;
+        showToast(`スロット${idx + 1}を選択 → 入替先をタップ`);
+        renderHotbar();
+      } else {
+        if (swapFirstSlot !== idx) swapWeaponSlots(swapFirstSlot, idx);
+        swapMode = false; swapFirstSlot = -1;
+        elBtnSwap.classList.remove('on');
+        renderHotbar();
+      }
+      return;
+    }
+    if (player.activeSlot !== idx) {
+      player.activeSlot = idx;
+      player.reloading = false;
+      elReloadWrap.style.display = 'none';
+      setADS(false);
+      renderHotbar();
+    }
+  }
+
+  function swapWeaponSlots(a, b) {
+    const tmp = player.inventory[a];
+    player.inventory[a] = player.inventory[b];
+    player.inventory[b] = tmp;
+    if (player.activeSlot === a) player.activeSlot = b;
+    else if (player.activeSlot === b) player.activeSlot = a;
+    player.reloading = false;
+    elReloadWrap.style.display = 'none';
+    setADS(false);
+    SFX.loot();
+    showToast(`スロット ${a + 1} ⇄ ${b + 1} を入れ替え！`);
+    renderHotbar();
+  }
+
+  function useHealItem() {
+    if (!gameRunning || player.phase !== 'ground') return;
+    if (player.hp < 100 && player.heals.medkit > 0) {
+      player.heals.medkit--;
+      player.hp = Math.min(100, player.hp + 55);
+      SFX.heal(); showToast('🍳 たまご焼きキットでHP +55！');
+      updateVitalsUI(); renderHotbar();
+    } else if (player.shield < 100 && player.heals.shield > 0) {
+      player.heals.shield--;
+      player.shield = Math.min(100, player.shield + 50);
+      SFX.heal(); showToast('🧪 シールドポーションで盾 +50！');
+      updateVitalsUI(); renderHotbar();
+    } else if (player.heals.medkit + player.heals.shield === 0) {
+      showToast('回復アイテムがありません');
+    } else {
+      showToast('HP・シールドは満タンです！');
+    }
+  }
+
+  // 「⇄ 入替」ボタン
+  elBtnSwap.addEventListener('click', (e) => {
+    e.stopPropagation();
+    swapMode = !swapMode;
+    swapFirstSlot = -1;
+    elBtnSwap.classList.toggle('on', swapMode);
+    if (swapMode) showToast('入れ替える2つの武器スロットをタップ');
+    renderHotbar();
+  });
+
+  // ホットバー：タップ選択 ＋ 直接ドラッグ＆ドロップ入替（マウス・タッチ両対応）
+  let dragSlot = -1, dragStartX = 0, dragStartY = 0, isDraggingSlot = false;
+  document.querySelectorAll('#hotbar .slot').forEach(slotEl => {
+    const idx = Number(slotEl.dataset.slot);
+
+    const onDown = (clientX, clientY) => {
+      if (idx === 3) { selectSlot(3); return; }
+      dragSlot = idx; dragStartX = clientX; dragStartY = clientY; isDraggingSlot = false;
+    };
+    slotEl.addEventListener('pointerdown', e => {
+      e.stopPropagation();
+      onDown(e.clientX, e.clientY);
+    });
+  });
+
+  window.addEventListener('pointermove', e => {
+    if (dragSlot === -1) return;
+    if (!isDraggingSlot && Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY) > 12) {
+      isDraggingSlot = true;
+      const w = player.inventory[dragSlot];
+      elDragGhost.innerHTML = w
+        ? `<div style="font-size:20px">${WEAPON_DEFS[w.type].icon}</div><div style="font-size:10px;font-weight:800">${WEAPON_DEFS[w.type].name}</div>`
+        : `<div style="font-size:18px">➖</div>`;
+      elDragGhost.style.display = 'flex';
+    }
+    if (isDraggingSlot) {
+      elDragGhost.style.left = e.clientX + 'px';
+      elDragGhost.style.top = e.clientY + 'px';
+      document.querySelectorAll('#hotbar .slot').forEach(s => s.classList.remove('drag-over'));
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      const targetSlot = over && over.closest && over.closest('.slot');
+      if (targetSlot && Number(targetSlot.dataset.slot) <= 2 && Number(targetSlot.dataset.slot) !== dragSlot) {
+        targetSlot.classList.add('drag-over');
+      }
+    }
+  });
+
+  window.addEventListener('pointerup', e => {
+    if (dragSlot === -1) return;
+    document.querySelectorAll('#hotbar .slot').forEach(s => s.classList.remove('drag-over'));
+    elDragGhost.style.display = 'none';
+    if (isDraggingSlot) {
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      const targetSlot = over && over.closest && over.closest('.slot');
+      if (targetSlot) {
+        const toIdx = Number(targetSlot.dataset.slot);
+        if (toIdx >= 0 && toIdx <= 2 && toIdx !== dragSlot) {
+          swapWeaponSlots(dragSlot, toIdx);
+        }
+      }
+    } else {
+      selectSlot(dragSlot);
+    }
+    dragSlot = -1; isDraggingSlot = false;
+  });
+
+  // ==========================================
+  // 10. 入力管理（PC + マルチタッチ完全分離）
+  // ==========================================
+  const input = {
+    moveX: 0, moveZ: 0, sprint: false,
+    firing: false, keys: {}
+  };
+
+  function setADS(on) {
+    const cur = player.inventory[player.activeSlot];
+    const valid = on && gameRunning && player.phase === 'ground' && !!cur;
+    player.ads = valid;
+    elBtnAim.classList.toggle('ads-on', valid);
+    const isScope = valid && WEAPON_DEFS[cur.type].scope;
+    elScope.style.display = isScope ? 'block' : 'none';
+    elCrosshair.style.display = (gameRunning && player.phase === 'ground' && !isScope) ? 'flex' : 'none';
+    fpWeapon.visible = (gameRunning && player.phase === 'ground' && !!cur && !isScope);
+  }
+
+  function triggerJumpOrGlider() {
+    if (!gameRunning) return;
+    if (player.phase === 'bus') { dropFromBus(); return; }
+    if (player.phase === 'skydive') { player.phase = 'glider'; showToast('☂️ グライダー展開！'); return; }
+    if (player.phase === 'glider') { player.phase = 'skydive'; return; }
+    if (player.onGround) {
+      player.vel.y = 9.2;
+      player.onGround = false;
+      SFX.jump();
+    }
+  }
+
+  function dropFromBus() {
+    if (player.phase !== 'bus') return;
+    player.phase = 'skydive';
+    player.vel.set(0, -4, 0);
+    SFX.jump();
+    showToast('🪂 降下開始！地面近くでグライダーが開きます');
+  }
+
+  function startReload() {
+    const cur = player.inventory[player.activeSlot];
+    if (!cur || player.reloading || player.phase !== 'ground') return;
+    const def = WEAPON_DEFS[cur.type];
+    if (cur.ammo >= def.mag) return;
+    player.reloading = true;
+    player.reloadEnd = performance.now() + def.reload * 1000;
+    setADS(false);
+    elReloadWrap.style.display = 'block';
+    SFX.reload();
+  }
+
+  // PCキーボード＆マウス
+  window.addEventListener('keydown', e => {
+    input.keys[e.code] = true;
+    if (!gameRunning) return;
+    if (e.code === 'Space') { e.preventDefault(); triggerJumpOrGlider(); }
+    else if (e.code === 'KeyR') startReload();
+    else if (e.code === 'KeyE') interactNearest();
+    else if (e.code === 'Digit1') selectSlot(0);
+    else if (e.code === 'Digit2') selectSlot(1);
+    else if (e.code === 'Digit3') selectSlot(2);
+    else if (e.code === 'Digit4') selectSlot(3);
+  });
+  window.addEventListener('keyup', e => { input.keys[e.code] = false; });
+
+  renderer.domElement.addEventListener('mousedown', e => {
+    if (!gameRunning || touchMode) return;
+    initAudio();
+    if (document.pointerLockElement !== renderer.domElement) {
+      renderer.domElement.requestPointerLock && renderer.domElement.requestPointerLock();
+      return;
+    }
+    if (e.button === 0) { input.firing = true; tryFire(); }
+    if (e.button === 2) setADS(true);
+  });
+  window.addEventListener('mouseup', e => {
+    if (e.button === 0) input.firing = false;
+    if (e.button === 2) setADS(false);
+  });
+  window.addEventListener('contextmenu', e => e.preventDefault());
+  window.addEventListener('mousemove', e => {
+    if (!gameRunning || document.pointerLockElement !== renderer.domElement) return;
+    const sens = player.ads ? 0.0012 : 0.0023;
+    player.yaw -= e.movementX * sens;
+    player.pitch = Math.max(-1.42, Math.min(1.42, player.pitch - e.movementY * sens));
+  });
+
+  // マルチタッチ制御（identifier で完全個別追跡）
+  let joyTouchId = null, joyOriginX = 0, joyOriginY = 0;
+  const elJoyZone = $('joy-zone'), elJoyBase = $('joy-base'), elJoyStick = $('joy-stick');
+
+  elJoyZone.addEventListener('touchstart', e => {
+    e.preventDefault(); initAudio();
+    if (joyTouchId !== null) return;
+    const t = e.changedTouches[0];
+    joyTouchId = t.identifier;
+    const rect = elJoyBase.getBoundingClientRect();
+    joyOriginX = rect.left + rect.width / 2;
+    joyOriginY = rect.top + rect.height / 2;
+    updateJoystick(t.clientX, t.clientY);
+  }, { passive: false });
+
+  elJoyZone.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) updateJoystick(t.clientX, t.clientY);
+    }
+  }, { passive: false });
+
+  const endJoy = e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) {
+        joyTouchId = null;
+        input.moveX = 0; input.moveZ = 0; input.sprint = false;
+        elJoyStick.style.transform = 'translate(0px, 0px)';
+        elJoyStick.classList.remove('sprint');
+      }
+    }
+  };
+  elJoyZone.addEventListener('touchend', endJoy);
+  elJoyZone.addEventListener('touchcancel', endJoy);
+
+  function updateJoystick(cx, cy) {
+    const maxR = 44;
+    let dx = cx - joyOriginX, dy = cy - joyOriginY;
+    const d = Math.hypot(dx, dy);
+    if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+    elJoyStick.style.transform = `translate(${dx}px, ${dy}px)`;
+    input.moveX = dx / maxR;
+    input.moveZ = dy / maxR;
+    input.sprint = (d > maxR * 0.86 && input.moveZ < -0.4);
+    elJoyStick.classList.toggle('sprint', input.sprint);
+  }
+
+  // 右画面視点ドラッグ（スナイパーADS中も精密調整OK）
+  let lookTouchId = null, lastLookX = 0, lastLookY = 0;
+  const elLookZone = $('look-zone');
+
+  elLookZone.addEventListener('touchstart', e => {
+    e.preventDefault(); initAudio();
+    if (lookTouchId !== null) return;
+    const t = e.changedTouches[0];
+    lookTouchId = t.identifier;
+    lastLookX = t.clientX; lastLookY = t.clientY;
+  }, { passive: false });
+
+  elLookZone.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier === lookTouchId) {
+        const dx = t.clientX - lastLookX, dy = t.clientY - lastLookY;
+        lastLookX = t.clientX; lastLookY = t.clientY;
+        const cur = player.inventory[player.activeSlot];
+        const isScope = player.ads && cur && WEAPON_DEFS[cur.type].scope;
+        const sens = isScope ? 0.0022 : (player.ads ? 0.0038 : 0.0058);
+        player.yaw -= dx * sens;
+        player.pitch = Math.max(-1.42, Math.min(1.42, player.pitch - dy * sens));
+      }
+    }
+  }, { passive: false });
+
+  const endLook = e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === lookTouchId) lookTouchId = null;
+    }
+  };
+  elLookZone.addEventListener('touchend', endLook);
+  elLookZone.addEventListener('touchcancel', endLook);
+
+  // 右下4ボタン（撃つ＝マルチタッチ対応＆タップ即発射、狙う＝トグル、跳ぶ、装填）
+  let fireTouchId = null;
+  const elBtnFire = $('btn-fire');
+  elBtnFire.addEventListener('touchstart', e => {
+    e.preventDefault(); e.stopPropagation(); initAudio();
+    const t = e.changedTouches[0];
+    fireTouchId = t.identifier;
+    elBtnFire.classList.add('pressed');
+    input.firing = true;
+    tryFire(); // スナイパー・ショットガンもスコープ中に1タップで確実に撃てる
+  }, { passive: false });
+  const endFire = e => {
+    e.preventDefault(); e.stopPropagation();
+    for (const t of e.changedTouches) {
+      if (t.identifier === fireTouchId) {
+        fireTouchId = null;
+        input.firing = false;
+        elBtnFire.classList.remove('pressed');
+      }
+    }
+  };
+  elBtnFire.addEventListener('touchend', endFire, { passive: false });
+  elBtnFire.addEventListener('touchcancel', endFire, { passive: false });
+  elBtnFire.addEventListener('mousedown', e => { e.stopPropagation(); input.firing = true; tryFire(); });
+  elBtnFire.addEventListener('mouseup', e => { e.stopPropagation(); input.firing = false; });
+
+  elBtnAim.addEventListener('touchstart', e => {
+    e.preventDefault(); e.stopPropagation(); initAudio();
+    setADS(!player.ads);
+  }, { passive: false });
+  elBtnAim.addEventListener('click', e => { e.stopPropagation(); if (!touchMode) setADS(!player.ads); });
+
+  $('btn-jump').addEventListener('touchstart', e => {
+    e.preventDefault(); e.stopPropagation(); initAudio();
+    triggerJumpOrGlider();
+  }, { passive: false });
+  $('btn-reload').addEventListener('touchstart', e => {
+    e.preventDefault(); e.stopPropagation(); initAudio();
+    startReload();
+  }, { passive: false });
+
+  elBtnDrop.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); dropFromBus(); }, { passive: false });
+  elBtnDrop.addEventListener('click', e => { e.stopPropagation(); dropFromBus(); });
+  elBtnGlider.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); triggerJumpOrGlider(); }, { passive: false });
+  elBtnGlider.addEventListener('click', e => { e.stopPropagation(); triggerJumpOrGlider(); });
+  elBtnInteract.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); interactNearest(); }, { passive: false });
+  elBtnInteract.addEventListener('click', e => { e.stopPropagation(); interactNearest(); });
+
+  // ==========================================
+  // 11. 射撃・当たり判定・エッグランチャー爆発
+  // ==========================================
+  const raycaster = new THREE.Raycaster();
+
+  function tryFire() {
+    if (!gameRunning || player.phase !== 'ground' || player.reloading) return;
+    const cur = player.inventory[player.activeSlot];
+    if (!cur) return;
+    const now = performance.now();
+    if (now < player.nextFire) return;
+    const def = WEAPON_DEFS[cur.type];
+    if (cur.ammo <= 0) { startReload(); return; }
+
+    cur.ammo--;
+    player.nextFire = now + def.rate * 1000;
+    player.recoil = Math.min(0.14, player.recoil + (cur.type === 'sniper' ? 0.11 : 0.04));
+    SFX.shoot(cur.type);
+    renderHotbar();
+
+    const origin = camera.getWorldPosition(new THREE.Vector3());
+    const baseDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+
+    if (def.projectile) {
+      // エッグランチャー弾
+      const egg = new THREE.Mesh(
+        new THREE.SphereGeometry(0.28, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+      );
+      egg.scale.set(1, 1.3, 1);
+      egg.position.copy(origin).addScaledVector(baseDir, 1.1);
+      dynamicGroup.add(egg);
+      projectiles.push({
+        mesh: egg, pos: egg.position.clone(),
+        vel: baseDir.clone().multiplyScalar(38).add(new THREE.Vector3(0, 6.5, 0)),
+        owner: 'player', dmg: Math.round(def.dmg * RARITIES[cur.rarity].mult), life: 4.5
+      });
+    } else {
+      const spread = player.ads ? def.adsSpread : def.spread;
+      const hitMeshes = [];
+      bots.forEach(b => {
+        if (!b.alive) return;
+        b.mesh.traverse(obj => {
+          if (obj.isMesh) { obj.userData.botRef = b; hitMeshes.push(obj); }
+        });
+      });
+
+      const allTargets = hitMeshes.concat(shootMeshes);
+      const dmgPerPellet = Math.round(def.dmg * RARITIES[cur.rarity].mult);
+      const isSniper = cur.type === 'sniper';
+
+      for (let p = 0; p < def.pellets; p++) {
+        const dir = baseDir.clone();
+        dir.x += (Math.random() - 0.5) * spread * 2;
+        dir.y += (Math.random() - 0.5) * spread * 2;
+        dir.z += (Math.random() - 0.5) * spread * 2;
+        dir.normalize();
+
+        raycaster.set(origin, dir);
+        raycaster.far = def.range;
+        const hits = raycaster.intersectObjects(allTargets, false);
+        let endPt = origin.clone().addScaledVector(dir, def.range);
+
+        if (hits.length > 0) {
+          const h = hits[0];
+          endPt = h.point;
+          const bot = h.object.userData.botRef;
+          if (bot && bot.alive) {
+            const isHead = !!h.object.userData.isHead;
+            const mult = isHead ? (isSniper ? 1.8 : 1.5) : 1.0;
+            const dealt = Math.round(dmgPerPellet * mult);
+            damageBot(bot, dealt, isHead, h.point, 'あなた');
+          }
+        }
+        const tracerStart = player.ads ? origin.clone().add(new THREE.Vector3(0, -0.1, 0)) : origin.clone().addScaledVector(baseDir, 0.8);
+        spawnTracer(tracerStart, endPt, isSniper ? 0xfacc15 : 0xfef9c3, isSniper ? 0.35 : 0.09);
+      }
+    }
+
+    if (cur.ammo === 0) startReload();
+  }
+
+  function spawnTracer(a, b, color, life = 0.1) {
+    const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
+    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
+    const line = new THREE.Line(geo, mat);
+    dynamicGroup.add(line);
+    tracers.push({ mesh: line, life, maxLife: life });
+  }
+
+  function spawnExplosion(pos, dmg, ownerName) {
+    SFX.explode();
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 14, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85 })
+    );
+    sphere.position.copy(pos);
+    dynamicGroup.add(sphere);
+    explosions.push({ mesh: sphere, life: 0.38, maxLife: 0.38, radius: 7.5 });
+
+    // ボット範囲ダメージ
+    bots.forEach(b => {
+      if (!b.alive) return;
+      const d = b.pos.distanceTo(pos);
+      if (d < 7.5) {
+        const dealt = Math.round(dmg * (1 - d / 9.5));
+        damageBot(b, dealt, false, b.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), ownerName);
+      }
+    });
+    // プレイヤー自爆・被弾
+    const pd = player.pos.distanceTo(pos);
+    if (pd < 6.8 && player.phase === 'ground') {
+      const dealt = Math.round(dmg * 0.65 * (1 - pd / 8));
+      damagePlayer(dealt, ownerName === 'あなた' ? '自爆' : ownerName);
+    }
+  }
+
+  function damageBot(bot, dmg, isHead, hitPos, killerName) {
+    if (!bot.alive) return;
+    bot.hp -= dmg;
+    if (killerName === 'あなた') {
+      totalDamageDealt += dmg;
+      SFX.hit(isHead);
+      flashHitmarker(isHead);
+      spawnDamagePopup(hitPos, dmg, isHead);
+    }
+    if (bot.hp <= 0) {
+      bot.alive = false;
+      bot.mesh.visible = false;
+      bot.barEl.style.display = 'none';
+      // 戦利品ドロップ
+      spawnLoot(bot.pos.x + 0.6, bot.pos.z, 'weapon', bot.weapon);
+      spawnLoot(bot.pos.x - 0.6, bot.pos.z, Math.random() > 0.5 ? 'medkit' : 'shield');
+      addKillFeed(`${killerName} 🥚💥 ${bot.name}`);
+      if (killerName === 'あなた') {
+        kills++;
+        elKills.textContent = kills;
+        SFX.kill();
+        showToast(`💥 ${bot.name} を撃破！${isHead ? '（卵ヘッドショット！）' : ''}`);
+      }
+      checkMatchEnd();
+    }
+  }
+
+  function damagePlayer(dmg, attackerName) {
+    if (!gameRunning || player.hp <= 0) return;
+    let rem = dmg;
+    if (player.shield > 0) {
+      const absorbed = Math.min(player.shield, rem);
+      player.shield -= absorbed;
+      rem -= absorbed;
+    }
+    player.hp = Math.max(0, player.hp - rem);
+    SFX.hurt();
+    elDmgFlash.style.opacity = '1';
+    setTimeout(() => { elDmgFlash.style.opacity = '0'; }, 130);
+    updateVitalsUI();
+    if (player.hp <= 0) {
+      const aliveNow = bots.filter(b => b.alive).length + 1;
+      endMatch(false, aliveNow, `${attackerName} にやられた…`);
+    }
+  }
+
+  function flashHitmarker(isHead) {
+    elHitmarker.classList.toggle('headshot', isHead);
+    elHitmarker.style.opacity = '1';
+    setTimeout(() => { elHitmarker.style.opacity = '0'; }, 110);
+  }
+
+  function spawnDamagePopup(worldPos, dmg, isCrit) {
+    const v = worldPos.clone().project(camera);
+    if (v.z > 1) return;
+    const x = (v.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    const el = document.createElement('div');
+    el.className = 'dmg-pop' + (isCrit ? ' crit' : '');
+    el.textContent = isCrit ? `💥${dmg}` : `${dmg}`;
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    elDmgLayer.appendChild(el);
+    setTimeout(() => el.remove(), 750);
+  }
+
+  function addKillFeed(text) {
+    const el = document.createElement('div');
+    el.className = 'kf-item';
+    el.textContent = text;
+    elKillfeed.prepend(el);
+    while (elKillfeed.children.length > 4) elKillfeed.lastChild.remove();
+    setTimeout(() => el.remove(), 5500);
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    elToast.textContent = msg;
+    elToast.style.opacity = '1';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { elToast.style.opacity = '0'; }, 2400);
+  }
+
+  function checkMatchEnd() {
+    const aliveBots = bots.filter(b => b.alive).length;
+    elAlive.textContent = aliveBots + 1;
+    if (aliveBots === 0 && player.hp > 0) {
+      endMatch(true, 1, '最後の1卵になった！');
+    }
+  }
+
+  function endMatch(victory, rank, msg) {
+    gameRunning = false;
+    setADS(false);
+    input.firing = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+    elTouch.style.display = 'none';
+    elHotbarWrap.style.display = 'none';
+    elReloadWrap.style.display = 'none';
+    elPcHint.style.display = 'none';
+
+    const sec = Math.floor((performance.now() - matchStartTime) / 1000);
+    const mm = Math.floor(sec / 60), ss = String(sec % 60).padStart(2, '0');
+    $('end-badge').textContent = victory ? '🏆 VICTORY 🏆' : 'MATCH FINISHED';
+    $('end-rank').textContent = victory ? '#1 EGG ROYALE!' : `#${rank} 位`;
+    $('end-msg').textContent = msg;
+    $('stat-kills').textContent = kills;
+    $('stat-dmg').textContent = totalDamageDealt;
+    $('stat-time').textContent = `${mm}:${ss}`;
+    $('end-screen').style.display = 'flex';
+  }
+
+  // ==========================================
+  // 12. 宝箱＆アイテム取得（満杯時は自動交換＋足元ドロップ）
+  // ==========================================
+  let nearestInteract = null;
+
+  function findNearestInteract() {
+    if (player.phase !== 'ground') return null;
+    let best = null, bestD = 3.6;
+    for (const c of chests) {
+      if (c.opened) continue;
+      const d = player.pos.distanceTo(c.pos);
+      if (d < bestD) { bestD = d; best = { type: 'chest', ref: c, label: '🎁 宝箱を開ける' }; }
+    }
+    for (const item of lootItems) {
+      if (item.collected) continue;
+      const d = player.pos.distanceTo(item.pos);
+      if (d < bestD) {
+        bestD = d;
+        let lbl = '';
+        if (item.kind === 'weapon') {
+          const w = item.weapon;
+          const full = player.inventory.every(s => s !== null);
+          lbl = `${WEAPON_DEFS[w.type].icon} ${RARITIES[w.rarity].name}${WEAPON_DEFS[w.type].name}${full ? 'と交換' : 'を拾う'}`;
+        } else if (item.kind === 'shield') lbl = '🧪 シールドポーション';
+        else lbl = '🍳 たまご焼きキット';
+        best = { type: 'loot', ref: item, label: lbl };
+      }
+    }
+    return best;
+  }
+
+  function interactNearest() {
+    const target = findNearestInteract();
+    if (!target) return;
+
+    if (target.type === 'chest') {
+      const c = target.ref;
+      c.opened = true;
+      c.lid.rotation.x = -1.2;
+      c.lid.position.set(0, 1.15, -0.4);
+      SFX.chest();
+      // 高レア武器＋回復アイテムを飛び出させる
+      spawnLoot(c.pos.x + 1.0, c.pos.z + 0.6, 'weapon', randomWeapon(2), c.pos.y);
+      spawnLoot(c.pos.x - 0.9, c.pos.z + 0.6, Math.random() > 0.45 ? 'shield' : 'medkit', null, c.pos.y);
+      showToast('✨ 黄金の宝箱を開けた！');
+      return;
+    }
+
+    const item = target.ref;
+    if (item.kind === 'shield') {
+      item.collected = true; item.mesh.visible = false;
+      player.heals.shield++;
+      SFX.loot(); showToast('🧪 シールドポーションを入手！');
+      renderHotbar();
+    } else if (item.kind === 'medkit') {
+      item.collected = true; item.mesh.visible = false;
+      player.heals.medkit++;
+      SFX.loot(); showToast('🍳 たまご焼きキットを入手！');
+      renderHotbar();
+    } else if (item.kind === 'weapon') {
+      item.collected = true; item.mesh.visible = false;
+      const emptyIdx = player.inventory.findIndex(s => s === null);
+      if (emptyIdx !== -1) {
+        player.inventory[emptyIdx] = item.weapon;
+        player.activeSlot = emptyIdx;
+        showToast(`${WEAPON_DEFS[item.weapon.type].icon} ${RARITIES[item.weapon.rarity].name}${WEAPON_DEFS[item.weapon.type].name} を装備！`);
+      } else {
+        // 満杯時は選択中スロットと自動交換し、元の武器を足元へドロップ
+        const oldWeapon = player.inventory[player.activeSlot];
+        player.inventory[player.activeSlot] = item.weapon;
+        const dropX = player.pos.x - Math.sin(player.yaw) * 1.4;
+        const dropZ = player.pos.z - Math.cos(player.yaw) * 1.4;
+        spawnLoot(dropX, dropZ, 'weapon', oldWeapon, player.pos.y);
+        showToast(`⇄ ${WEAPON_DEFS[item.weapon.type].name} と交換しました！`);
+      }
+      player.reloading = false;
+      elReloadWrap.style.display = 'none';
+      setADS(false);
+      SFX.loot();
+      renderHotbar();
+    }
+  }
+
+  // ==========================================
+  // 13. 物理移動＆当たり判定
+  // ==========================================
+  function getFloorHeightAt(x, z, curY) {
+    let floor = getTerrainHeight(x, z);
+    // スロープ判定
+    for (const r of ramps) {
+      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
+        const t = r.axis === 'x' ? (x - r.minX) / (r.maxX - r.minX) : (z - r.minZ) / (r.maxZ - r.minZ);
+        const ry = r.y0 + (r.y1 - r.y0) * Math.max(0, Math.min(1, t));
+        if (ry <= curY + 1.4 && ry > floor) floor = ry;
+      }
+    }
+    // 建物床・屋根の上に乗る判定
+    for (const c of colliders) {
+      if (x >= c.minX - 0.35 && x <= c.maxX + 0.35 && z >= c.minZ - 0.35 && z <= c.maxZ + 0.35) {
+        if (c.maxY <= curY + 0.85 && c.maxY > floor) floor = c.maxY;
+      }
+    }
+    return floor;
+  }
+
+  function resolveHorizontalCollisions(pos, radius = 0.48) {
+    for (const c of colliders) {
+      if (pos.y + 1.8 <= c.minY || pos.y >= c.maxY - 0.55) continue;
+      if (pos.x + radius > c.minX && pos.x - radius < c.maxX && pos.z + radius > c.minZ && pos.z - radius < c.maxZ) {
+        const ox1 = (c.maxX + radius) - pos.x;
+        const ox2 = pos.x - (c.minX - radius);
+        const oz1 = (c.maxZ + radius) - pos.z;
+        const oz2 = pos.z - (c.minZ - radius);
+        const m = Math.min(ox1, ox2, oz1, oz2);
+        if (m === ox1) pos.x = c.maxX + radius;
+        else if (m === ox2) pos.x = c.minX - radius;
+        else if (m === oz1) pos.z = c.maxZ + radius;
+        else pos.z = c.minZ - radius;
+      }
+    }
+  }
+
+  // ==========================================
+  // 14. メイン更新ループ
+  // ==========================================
+  let lastTime = performance.now();
+
+  function update(dt) {
+    if (!gameRunning) return;
+    const now = performance.now();
+
+    // バトルバス進行
+    if (busState.t < 1.15) {
+      busState.t += dt * 0.042;
+      busMesh.position.lerpVectors(busState.start, busState.end, Math.min(1, busState.t));
+      busMesh.lookAt(busState.end);
+      if (player.phase === 'bus' && busState.t >= 0.98) dropFromBus();
+    } else if (busMesh) {
+      busMesh.visible = false;
+    }
+
+    // 入力ベクトル計算
+    let mx = input.moveX, mz = input.moveZ;
+    if (!touchMode || (mx === 0 && mz === 0)) {
+      mx = (input.keys['KeyD'] ? 1 : 0) - (input.keys['KeyA'] ? 1 : 0);
+      mz = (input.keys['KeyS'] ? 1 : 0) - (input.keys['KeyW'] ? 1 : 0);
+    }
+    const len = Math.hypot(mx, mz);
+    if (len > 1) { mx /= len; mz /= len; }
+    const sprinting = (input.sprint || input.keys['ShiftLeft']) && !player.ads && mz < -0.2;
+
+    const fwdX = -Math.sin(player.yaw), fwdZ = -Math.cos(player.yaw);
+    const rightX = Math.cos(player.yaw), rightZ = -Math.sin(player.yaw);
+    const wishX = rightX * mx - fwdX * mz;
+    const wishZ = rightZ * mx - fwdZ * mz;
+
+    // フェーズ別プレイヤー移動
+    if (player.phase === 'bus') {
+      player.pos.copy(busMesh.position);
+      camera.position.set(
+        player.pos.x + Math.sin(player.yaw) * 14,
+        player.pos.y + 6,
+        player.pos.z + Math.cos(player.yaw) * 14
+      );
+      camera.lookAt(player.pos);
+    } else if (player.phase === 'skydive' || player.phase === 'glider') {
+      const spd = player.phase === 'glider' ? 21 : 17;
+      const fall = player.phase === 'glider' ? -9 : -28;
+      player.pos.x += wishX * spd * dt;
+      player.pos.z += wishZ * spd * dt;
+      player.pos.y += fall * dt;
+      const floorY = getFloorHeightAt(player.pos.x, player.pos.z, player.pos.y);
+      if (player.phase === 'skydive' && player.pos.y - floorY < 24) {
+        player.phase = 'glider';
+        showToast('☂️ グライダー自動展開！');
+      }
+      if (player.pos.y <= floorY + 0.1) {
+        player.pos.y = floorY;
+        player.phase = 'ground';
+        player.onGround = true;
+        renderHotbar();
+        setADS(false);
+        showToast('着地！宝箱や武器を探そう');
+      }
+      camera.position.set(player.pos.x, player.pos.y + 2.1, player.pos.z);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.set(player.pitch, player.yaw, 0);
+    } else {
+      // 地上移動
+      const spd = player.ads ? 4.4 : (sprinting ? 11.4 : 7.8);
+      player.pos.x += wishX * spd * dt;
+      player.pos.z += wishZ * spd * dt;
+      resolveHorizontalCollisions(player.pos);
+
+      // 島の外に出すぎない
+      const dist0 = Math.hypot(player.pos.x, player.pos.z);
+      if (dist0 > ISLAND_RADIUS + 4) {
+        player.pos.x *= (ISLAND_RADIUS + 4) / dist0;
+        player.pos.z *= (ISLAND_RADIUS + 4) / dist0;
+      }
+
+      player.vel.y -= 24 * dt;
+      player.pos.y += player.vel.y * dt;
+      const floorY = Math.max(-0.6, getFloorHeightAt(player.pos.x, player.pos.z, player.pos.y));
+      if (player.pos.y <= floorY) {
+        player.pos.y = floorY;
+        player.vel.y = 0;
+        player.onGround = true;
+      } else {
+        player.onGround = false;
+      }
+
+      // カメラ＆ズーム補間
+      player.recoil = Math.max(0, player.recoil - dt * 0.45);
+      const cur = player.inventory[player.activeSlot];
+      const targetFov = (player.ads && cur) ? WEAPON_DEFS[cur.type].zoom : (sprinting ? 71 : 65);
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 14);
+      camera.updateProjectionMatrix();
+
+      camera.position.set(player.pos.x, player.pos.y + 1.95, player.pos.z);
+      camera.rotation.order = 'YXZ';
+      camera.rotation.set(player.pitch + player.recoil, player.yaw, 0);
+
+      // 武器揺れ
+      fpWeapon.position.z = -0.52 + player.recoil * 0.9;
+      fpWeapon.position.x = player.ads ? 0.04 : 0.32;
+
+      // リロード進行
+      if (player.reloading) {
+        const w = player.inventory[player.activeSlot];
+        if (!w) { player.reloading = false; elReloadWrap.style.display = 'none'; }
+        else {
+          const def = WEAPON_DEFS[w.type];
+          const prog = 1 - (player.reloadEnd - now) / (def.reload * 1000);
+          elReloadFill.style.width = `${Math.min(100, Math.max(0, prog * 100))}%`;
+          if (now >= player.reloadEnd) {
+            w.ammo = def.mag;
+            player.reloading = false;
+            elReloadWrap.style.display = 'none';
+            renderHotbar();
+          }
+        }
+      }
+
+      // 連射処理
+      if (input.firing && cur && WEAPON_DEFS[cur.type].auto) {
+        tryFire();
+      }
+    }
+
+    // コンテキストボタン表示切替
+    elBtnDrop.style.display = (player.phase === 'bus') ? 'block' : 'none';
+    elBtnGlider.style.display = (player.phase === 'skydive' || player.phase === 'glider') ? 'block' : 'none';
+    nearestInteract = findNearestInteract();
+    if (nearestInteract) {
+      elBtnInteract.style.display = 'block';
+      elBtnInteract.textContent = nearestInteract.label;
+      if (!touchMode) {
+        elPcHint.style.display = 'block';
+        elPcHint.textContent = `[E] ${nearestInteract.label}`;
+      } else elPcHint.style.display = 'none';
+    } else {
+      elBtnInteract.style.display = 'none';
+      elPcHint.style.display = 'none';
+    }
+
+    // 現在エリア名表示
+    if (player.phase === 'bus') elPoi.textContent = '🚌 バトルバス上空';
+    else {
+      const hitPoi = POIS.find(p => Math.hypot(player.pos.x - p.x, player.pos.z - p.z) < p.r);
+      elPoi.textContent = hitPoi ? `📍 ${hitPoi.name}` : '🏝️ エッグアイランド';
+    }
+
+    // 地面アイテム浮遊アニメーション
+    const tSec = now * 0.0025;
+    for (const item of lootItems) {
+      if (item.collected) continue;
+      item.orb.rotation.y = tSec;
+      item.orb.position.y = Math.sin(tSec * 1.4) * 0.14;
+    }
+
+    // ストーム進行
+    updateStorm(dt);
+
+    // AIボット更新
+    updateBots(dt, now);
+
+    // 飛翔体（エッグランチャー）＆トレーサー＆爆発
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i];
+      p.life -= dt;
+      p.vel.y -= 20 * dt;
+      p.pos.addScaledVector(p.vel, dt);
+      p.mesh.position.copy(p.pos);
+      const gy = getTerrainHeight(p.pos.x, p.pos.z);
+      let hit = p.pos.y <= gy + 0.25 || p.life <= 0;
+      if (!hit) {
+        for (const b of bots) {
+          if (b.alive && b.pos.distanceTo(p.pos) < 1.6) { hit = true; break; }
+        }
+      }
+      if (hit) {
+        dynamicGroup.remove(p.mesh);
+        projectiles.splice(i, 1);
+        spawnExplosion(p.pos, p.dmg, p.owner === 'player' ? 'あなた' : p.owner);
+      }
+    }
+    for (let i = tracers.length - 1; i >= 0; i--) {
+      const tr = tracers[i];
+      tr.life -= dt;
+      tr.mesh.material.opacity = Math.max(0, tr.life / tr.maxLife);
+      if (tr.life <= 0) { dynamicGroup.remove(tr.mesh); tracers.splice(i, 1); }
+    }
+    for (let i = explosions.length - 1; i >= 0; i--) {
+      const ex = explosions[i];
+      ex.life -= dt;
+      const p = 1 - ex.life / ex.maxLife;
+      ex.mesh.scale.setScalar(1 + p * ex.radius);
+      ex.mesh.material.opacity = Math.max(0, (1 - p) * 0.85);
+      if (ex.life <= 0) { dynamicGroup.remove(ex.mesh); explosions.splice(i, 1); }
+    }
+
+    drawMinimap();
+  }
+
+  function updateStorm(dt) {
+    storm.timer -= dt;
+    if (!storm.shrinking) {
+      elStormPill.textContent = `🌀 縮小まで ${Math.max(0, Math.ceil(storm.timer))}s`;
+      if (storm.timer <= 0) {
+        storm.shrinking = true;
+        storm.timer = 24;
+        showToast('⚠️ ストームが縮小開始！安全地帯へ急ごう');
+      }
+    } else {
+      elStormPill.textContent = `⚡ ストーム縮小中 ${Math.max(0, Math.ceil(storm.timer))}s`;
+      const rate = dt / Math.max(0.5, storm.timer);
+      storm.x += (storm.nextX - storm.x) * Math.min(1, rate);
+      storm.z += (storm.nextZ - storm.z) * Math.min(1, rate);
+      storm.r += (storm.nextR - storm.r) * Math.min(1, rate);
+      if (storm.timer <= 0) {
+        storm.shrinking = false;
+        storm.phase++;
+        storm.timer = 20;
+        storm.nextR = Math.max(12, storm.r * 0.52);
+        storm.nextX = storm.x + (Math.random() - 0.5) * storm.r * 0.45;
+        storm.nextZ = storm.z + (Math.random() - 0.5) * storm.r * 0.45;
+      }
+    }
+
+    stormMesh.position.x = storm.x;
+    stormMesh.position.z = storm.z;
+    stormMesh.scale.set(storm.r, 1, storm.r);
+
+    // ストーム外ダメージ
+    const pDist = Math.hypot(player.pos.x - storm.x, player.pos.z - storm.z);
+    const inStorm = player.phase === 'ground' && pDist > storm.r;
+    elStormOv.style.opacity = inStorm ? '1' : '0';
+    storm.dmgTick += dt;
+    if (storm.dmgTick >= 1.0) {
+      storm.dmgTick = 0;
+      const sd = 2 + storm.phase * 2;
+      if (inStorm) {
+        player.hp = Math.max(0, player.hp - sd);
+        updateVitalsUI();
+        if (player.hp <= 0) endMatch(false, bots.filter(b => b.alive).length + 1, 'ストームに飲み込まれた…');
+      }
+      bots.forEach(b => {
+        if (!b.alive) return;
+        if (Math.hypot(b.pos.x - storm.x, b.pos.z - storm.z) > storm.r) {
+          damageBot(b, sd + 2, false, b.pos, 'ストーム');
+        }
+      });
+    }
+  }
+
+  function updateBots(dt, now) {
+    const camPos = camera.position;
+    for (const b of bots) {
+      if (!b.alive) continue;
+
+      // 最も近いターゲット（プレイヤーor他ボット）を探す
+      let targetPos = null, targetType = null, targetBot = null, bestD = 72;
+      if (player.phase === 'ground') {
+        const dp = b.pos.distanceTo(player.pos);
+        if (dp < bestD) { bestD = dp; targetPos = player.pos; targetType = 'player'; }
+      }
+      for (const ob of bots) {
+        if (ob === b || !ob.alive) continue;
+        const db = b.pos.distanceTo(ob.pos);
+        if (db < bestD) { bestD = db; targetPos = ob.pos; targetType = 'bot'; targetBot = ob; }
+      }
+
+      // ストーム外なら安全地帯へ優先移動
+      const distStorm = Math.hypot(b.pos.x - storm.x, b.pos.z - storm.z);
+      let moveDir = new THREE.Vector3();
+      if (distStorm > storm.r - 10) {
+        moveDir.set(storm.nextX - b.pos.x, 0, storm.nextZ - b.pos.z).normalize();
+      } else if (targetPos) {
+        const toT = new THREE.Vector3(targetPos.x - b.pos.x, 0, targetPos.z - b.pos.z);
+        const d = toT.length();
+        toT.normalize();
+        if (d > 26) moveDir.copy(toT);
+        else if (d < 12) moveDir.copy(toT).multiplyScalar(-0.7);
+        // 横ストレーフ
+        moveDir.x += -toT.z * b.strafeDir * 0.65;
+        moveDir.z += toT.x * b.strafeDir * 0.65;
+        moveDir.normalize();
+        b.yaw = Math.atan2(targetPos.x - b.pos.x, targetPos.z - b.pos.z);
+      } else {
+        b.retargetT -= dt;
+        if (b.retargetT <= 0) {
+          b.retargetT = 3 + Math.random() * 4;
+          b.strafeDir = Math.random() > 0.5 ? 1 : -1;
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.random() * Math.max(15, storm.r * 0.75);
+          b.moveTarget.set(storm.nextX + Math.cos(a) * r, 0, storm.nextZ + Math.sin(a) * r);
+        }
+        moveDir.set(b.moveTarget.x - b.pos.x, 0, b.moveTarget.z - b.pos.z);
+        if (moveDir.length() > 2) {
+          moveDir.normalize();
+          b.yaw = Math.atan2(moveDir.x, moveDir.z);
+        } else moveDir.set(0, 0, 0);
+      }
+
+      const spd = 5.4;
+      b.pos.x += moveDir.x * spd * dt;
+      b.pos.z += moveDir.z * spd * dt;
+      resolveHorizontalCollisions(b.pos, 0.5);
+      b.pos.y = Math.max(-0.5, getFloorHeightAt(b.pos.x, b.pos.z, b.pos.y));
+
+      b.mesh.position.copy(b.pos);
+      b.mesh.rotation.y = b.yaw;
+      // 歩行アニメーション
+      const walk = moveDir.lengthSq() > 0.05 ? Math.sin(now * 0.012 + b.id) * 0.55 : 0;
+      b.mesh.userData.legL.rotation.x = walk;
+      b.mesh.userData.legR.rotation.x = -walk;
+
+      // ボット射撃
+      b.nextFire -= dt;
+      if (targetPos && bestD < 58 && b.nextFire <= 0) {
+        b.nextFire = 0.75 + Math.random() * 0.9;
+        const from = b.pos.clone().add(new THREE.Vector3(0, 1.5, 0));
+        const to = targetPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.4, 1.2, (Math.random() - 0.5) * 1.4));
+        spawnTracer(from, to, 0xfca5a5, 0.09);
+
+        // 遮蔽物チェック
+        const dir = to.clone().sub(from).normalize();
+        raycaster.set(from, dir);
+        raycaster.far = bestD;
+        const wallHit = raycaster.intersectObjects(shootMeshes, false);
+        if (wallHit.length === 0) {
+          const acc = Math.max(0.18, 0.55 - bestD * 0.006);
+          if (Math.random() < acc) {
+            const dmg = 8 + Math.floor(Math.random() * 9);
+            if (targetType === 'player') damagePlayer(dmg, b.name);
+            else if (targetBot) damageBot(targetBot, dmg + 4, false, to, b.name);
+          }
+        }
+      }
+
+      // 敵頭上HPバー投影
+      const dCam = b.pos.distanceTo(camPos);
+      if (dCam < 78) {
+        const headWorld = b.pos.clone().add(new THREE.Vector3(0, 2.85, 0));
+        const proj = headWorld.project(camera);
+        if (proj.z < 1 && proj.x > -1.05 && proj.x < 1.05 && proj.y > -1.05 && proj.y < 1.05) {
+          b.barEl.style.display = 'block';
+          b.barEl.style.left = ((proj.x * 0.5 + 0.5) * window.innerWidth) + 'px';
+          b.barEl.style.top = ((-proj.y * 0.5 + 0.5) * window.innerHeight) + 'px';
+          b.barFill.style.width = `${Math.max(0, (b.hp / b.maxHp) * 100)}%`;
+        } else {
+          b.barEl.style.display = 'none';
+        }
+      } else {
+        b.barEl.style.display = 'none';
+      }
+    }
+  }
+
+  // ==========================================
+  // 15. ミニマップ描画
+  // ==========================================
+  function drawMinimap() {
+    const W = minimapCanvas.width, H = minimapCanvas.height;
+    const scale = (W * 0.44) / ISLAND_RADIUS;
+    const toMX = x => W / 2 + x * scale;
+    const toMY = z => H / 2 + z * scale;
+
+    mmCtx.fillStyle = '#0369a1';
+    mmCtx.fillRect(0, 0, W, H);
+
+    // 島
+    mmCtx.fillStyle = '#4d9a3d';
+    mmCtx.beginPath();
+    mmCtx.arc(W / 2, H / 2, ISLAND_RADIUS * scale, 0, Math.PI * 2);
+    mmCtx.fill();
+
+    // ゆでたまご湖
+    mmCtx.fillStyle = '#38bdf8';
+    mmCtx.beginPath();
+    mmCtx.arc(toMX(-56), toMY(68), 24 * scale, 0, Math.PI * 2);
+    mmCtx.fill();
+
+    // POI点
+    POIS.forEach(p => {
+      mmCtx.fillStyle = p.color;
+      mmCtx.beginPath();
+      mmCtx.arc(toMX(p.x), toMY(p.z), 3.2, 0, Math.PI * 2);
+      mmCtx.fill();
+    });
+
+    // 次の安全地帯（白点線）
+    mmCtx.strokeStyle = 'rgba(255,255,255,0.85)';
+    mmCtx.lineWidth = 1.4;
+    mmCtx.setLineDash([4, 3]);
+    mmCtx.beginPath();
+    mmCtx.arc(toMX(storm.nextX), toMY(storm.nextZ), storm.nextR * scale, 0, Math.PI * 2);
+    mmCtx.stroke();
+    mmCtx.setLineDash([]);
+
+    // 現在のストーム（紫）
+    mmCtx.strokeStyle = '#c084fc';
+    mmCtx.lineWidth = 2.5;
+    mmCtx.beginPath();
+    mmCtx.arc(toMX(storm.x), toMY(storm.z), storm.r * scale, 0, Math.PI * 2);
+    mmCtx.stroke();
+
+    // 近くの敵（赤点）
+    mmCtx.fillStyle = '#ef4444';
+    bots.forEach(b => {
+      if (!b.alive) return;
+      if (b.pos.distanceTo(player.pos) < 55) {
+        mmCtx.beginPath();
+        mmCtx.arc(toMX(b.pos.x), toMY(b.pos.z), 2.5, 0, Math.PI * 2);
+        mmCtx.fill();
+      }
+    });
+
+    // プレイヤー矢印
+    const px = toMX(player.pos.x), py = toMY(player.pos.z);
+    mmCtx.save();
+    mmCtx.translate(px, py);
+    mmCtx.rotate(-player.yaw);
+    mmCtx.fillStyle = '#fde047';
+    mmCtx.beginPath();
+    mmCtx.moveTo(0, -6); mmCtx.lineTo(4.5, 5); mmCtx.lineTo(0, 2.5); mmCtx.lineTo(-4.5, 5);
+    mmCtx.closePath(); mmCtx.fill();
+    mmCtx.restore();
+  }
+
+  // ==========================================
+  // 16. アニメーション開始
+  // ==========================================
+  syncTouchModeUI();
+  function animate() {
+    requestAnimationFrame(animate);
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    if (gameRunning) update(dt);
+    else {
+      // タイトル背景の島をゆっくり回転表示
+      const t = now * 0.00018;
+      camera.position.set(Math.cos(t) * 95, 42, Math.sin(t) * 95);
+      camera.lookAt(0, 4, 0);
+    }
+    renderer.render(scene, camera);
+  }
+  animate();
+})();
+</script>
+</body>
+</html>
